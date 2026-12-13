@@ -1,0 +1,32 @@
+{
+  "name": "neon-run",
+  "version": "1.0.0",
+  "description": "Неоновый заезд",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "test": "node --test test/*.test.js",
+    "build": "vite build",
+    "package": "node scripts/package.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "verify": "npm test && npm run package && npm run smoke",
+    "orders": "node server/index.js",
+    "build:vk-paid": "vite build --mode vk-paid --outDir dist/vk-paid"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@fontsource/nunito": "^5.3.1",
+    "@vkontakte/vk-bridge": "^3.1.0",
+    "@fontsource/russo-one": "^5.0.0"
+  },
+  "devDependencies": {
+    "fflate": "^0.8.4",
+    "playwright-core": "^1.66.0",
+    "prettier": "^3.10.2",
+    "vite": "^8.4.2",
+    "vite-plugin-singlefile": "^2.3.4"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

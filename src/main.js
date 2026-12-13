@@ -1,0 +1,150 @@
+import './style.css'
+import { $, session } from './session.js'
+import { chapters, race, step } from './game.js'
+import { scene } from './scene.js'
+import { clamp } from './campaign.js'
+const options = {
+  title: 'Неоновый заезд',
+  map: 'Выбор трассы',
+  chapters,
+  next: 'Следующая трасса',
+  final: 'Чемпион ночи',
+  success: 'Финиш',
+  loss: 'Заезд окончен',
+  shop: 'Гараж',
+  coin: 'кр.',
+  skinLabel: 'Цвет кузова',
+  skins: ['Рубин', 'Лазурь', 'Янтарь', 'Орхидея', 'Хром'],
+  colors: ['#ff153e', '#4598ff', '#ffc400', '#be43ec', '#c0ebed'],
+  help: '<p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p>',
+}
+const [app, draw] = await Promise.all([session(options), scene($('scene'))])
+let lastDraw = 0,
+  state,
+  ready = true,
+  last = 0,
+  dtBank = 0,
+  textUntil = 0,
+  drag = null,
+  beat = 0
+const keys = new Set(),
+  holds = new Map()
+function load(level) {
+  state = race(level)
+  ready = true
+  dtBank = 0
+  textUntil = 0
+  $('district').textContent = chapters[Math.floor((level - 1) / 16)]
+  $('course').textContent = 'Трасса ' + String(level).padStart(2, '0')
+  $('dash').hidden = true
+  $('splash').hidden = false
+  $('go').disabled = false
+  $('controls').textContent = matchMedia('(pointer:coarse)').matches
+    ? 'Ведите пальцем · Удерживайте нитро'
+    : '←  →  Руль     /     Пробел  Нитро'
+  $('note').textContent = ''
+  update()
+}
+function run() {
+  if (!ready || $('modal').open) return
+  ready = false
+  $('dash').hidden = false
+  $('splash').hidden = true
+  beat = 0
+  app.start()
+  app.beep(67, 0.24, 'triangle')
+}
+function reset() {
+  keys.clear()
+  holds.clear()
+  drag = null
+}
+$('go').onclick = run
+app.attach({ load, focus: reset })
+addEventListener('keydown', (e) => {
+  if ($('modal').open || e.repeat) return
+  if (ready && ['Space', 'Enter'].includes(e.code)) {
+    e.preventDefault()
+    run()
+    return
+  }
+  if (!app.active) return
+  if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowDown'].includes(e.code)) e.preventDefault()
+  keys.add(e.code)
+})
+addEventListener('keyup', (e) => keys.delete(e.code))
+for (const id of ['left', 'right', 'nitro']) {
+  const el = $(id)
+  el.onpointerdown = (e) => {
+    e.preventDefault()
+    el.setPointerCapture(e.pointerId)
+    holds.set(e.pointerId, id)
+  }
+  el.onpointercancel = el.onlostpointercapture = el.onpointerup = (e) => holds.delete(e.pointerId)
+}
+const canvas = $('scene')
+canvas.onpointerdown = (e) => {
+  if (!app.active) return
+  canvas.setPointerCapture(e.pointerId)
+  drag = { id: e.pointerId, x: e.clientX, dir: 0 }
+}
+canvas.onpointermove = (e) => {
+  if (drag?.id === e.pointerId) drag.dir = clamp((e.clientX - drag.x) / 55, -1, 1)
+}
+canvas.onlostpointercapture = () => (drag = null)
+function emit(type) {
+  const hit = type === 'hit'
+  $('note').textContent = hit ? 'Контакт' : 'Нитро +34'
+  textUntil = state.elapsed + 0.74
+  app.beep(hit ? 32 : 83, 0.18, hit ? 'sawtooth' : 'sine', 0.055)
+}
+function update() {
+  const s = state
+  $('speed').textContent = Math.round(s.v * 3.6)
+  $('meters').textContent = Math.ceil(Math.max(0, s.length - s.d)) + ' м'
+  $('timer').textContent = Math.max(0, s.limit - s.elapsed).toFixed(1) + ' с'
+  $('progress').style.width = s.progress * 100 + '%'
+  $('boost').style.width = s.energy + '%'
+  $('nitro').classList.toggle('lit', s.boost)
+  if ($('health').dataset.hp != s.health) {
+    $('health').dataset.hp = s.health
+    $('health').innerHTML = Array.from(
+      { length: 4 },
+      (_, i) => `<span class="${i < s.health ? '' : 'empty'}"></span>`
+    ).join('')
+  }
+  if (textUntil < s.elapsed) $('note').textContent = ''
+}
+function frame(now) {
+  const dt = Math.min(0.09, (now - last) / 1000)
+  last = now
+  if (app.active) {
+    const ids = [...holds.values()]
+    const right = keys.has('ArrowRight') || keys.has('KeyD') || ids.includes('right')
+    const left = keys.has('ArrowLeft') || keys.has('KeyA') || ids.includes('left')
+    const inputs = {
+      steer: drag?.dir || Number(right) - Number(left),
+      boost: keys.has('Space') || ids.includes('nitro'),
+      brake: keys.has('KeyS') || keys.has('ArrowDown'),
+    }
+    dtBank += dt
+    while (dtBank >= 1 / 90) {
+      step(state, inputs, 1 / 90, emit)
+      dtBank -= 1 / 90
+    }
+    if (state.elapsed >= beat * 0.235) {
+      const root = [40, 36, 43, 38][Math.floor(beat / 8) % 4]
+      app.beep(root + [0, 12, 7, 12][beat % 4], 0.17, 'triangle', 0.048)
+      if (beat % 2 === 1) app.beep(root + 24 + [0, 7, 12, 7][Math.floor(beat / 2) % 4], 0.21, 'sine', 0.016)
+      beat++
+    }
+    update()
+    if (state.result) app.finish(state.result.stars, state.result.text)
+  }
+  if (!document.hidden && (app.active || now - lastDraw > 150)) {
+    draw(state, app.skin, ready, now)
+    lastDraw = now
+  }
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover,user-scalable=no"
+    />
+    <title>Неоновый заезд</title>
+    <link rel="icon" href="data:," />
+    <!-- platform -->
+  </head>
+  <body>
+    <main id="game">
+      <canvas id="scene" aria-label="Ночная трасса"></canvas>
+      <header>
+        <button id="menu" aria-label="Меню">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+            <path d="M7 4v16M17 4v16" />
+          </svg>
+        </button>
+        <div class="location"><small id="district"></small><b id="course"></b></div>
+        <div class="time">
+          <small>До финиша</small><b id="meters"></b><i><em id="progress"></em></i>
+        </div>
+        <div class="clock"><small>Осталось</small><b id="timer"></b></div>
+      </header>
+      <section id="splash">
+        <h1>Неоновый<br /><span>заезд</span></h1>
+        <div class="launch">
+          <button id="go" class="primary" disabled>Старт <span>❯❯</span></button>
+          <p id="controls"></p>
+        </div>
+      </section>
+      <div id="dash" hidden>
+        <div class="speed">
+          <b id="speed">0</b> км/ч
+          <div id="health"></div>
+        </div>
+        <div id="note" role="status"></div>
+        <button id="nitro" aria-label="Нитро">
+          <span>НИТРО</span><i><em id="boost"></em></i>
+        </button>
+        <div class="steer">
+          <button aria-label="Влево" id="left">‹</button><button aria-label="Вправо" id="right">›</button>
+        </div>
+      </div>
+    </main>
+    <dialog id="modal"></dialog>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

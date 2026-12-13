@@ -1,0 +1,7 @@
+node_modules/
+dist/
+release/screens/
+.env*
+*.log
+*.db*
+playwright-report/

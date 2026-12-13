@@ -1,0 +1,165 @@
+import { chromium } from 'playwright-core'
+import { readFile, mkdir } from 'node:fs/promises'
+import { unzipSync } from 'fflate'
+import assert from 'node:assert/strict'
+import { fresh } from '../src/campaign.js'
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
+  args: ['--enable-unsafe-swiftshader'],
+})
+const errors = []
+async function open(mode, { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok' } = {}) {
+  const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: 'reduce' })
+  page.setDefaultTimeout(16000)
+  page.on('pageerror', (e) => errors.push(mode + ' ' + e.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(mode + ' ' + m.text().slice(0, 200))
+  })
+  if (seed)
+    await page.addInitScript((s) => localStorage.setItem('neon_run_v1:browser', JSON.stringify(s)), seed)
+  const offline = mode === 'offline'
+  const zip = offline
+    ? { 'index.html': await readFile('release/NeonRun.html') }
+    : unzipSync(await readFile('release/' + mode + '.zip'))
+  if (!offline) assert.ok('index.html' in zip)
+  if (mode === 'vk')
+    await page.addInitScript(() => {
+      window.vkCalls = []
+      window.addEventListener('message', (e) => {
+        const { handler, params, type } = e.data
+        if (type !== 'vk-connect') return
+        window.vkCalls.push(handler)
+        window.postMessage(
+          {
+            type: handler + 'Result',
+            data: { request_id: params.request_id, keys: [], first_name: 'Марина', result: true },
+          },
+          '*'
+        )
+      })
+    })
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    const file = url.pathname.slice(1)
+    if (mode.startsWith('yandex') && file === 'sdk.js')
+      return route.fulfill({
+        contentType: 'text/javascript',
+        body: `
+      window.calls=[]; window.events={}
+      window.YaGames={init:async()=>({
+        on:(k,fn)=>window.events[k]=fn,
+        features:{LoadingAPI:{ready:()=>calls.push('ready')},GameplayAPI:{start:()=>calls.push('start'),stop:()=>calls.push('stop')}},
+        auth:{openAuthDialog:async()=>{if(window.cancelLogin)throw new Error('Cancel');localStorage.auth='true'}},
+        getPlayer:async()=>({getUniqueID:()=>localStorage.auth?'123':'guest',getName:()=>'Кира',
+          isAuthorized:()=>!!localStorage.auth,
+          getData:async()=>localStorage.auth?window.account||{}:{},setData:async()=>calls.push('save')}),
+        getPayments:async()=>{calls.push('payments');return {
+          getCatalog:async()=>[{id:'prism_paint',price:'75 ЯН'}],
+          getPurchases:async()=>localStorage.owned?[{productID:'prism_paint'}]:[],
+          purchase:async({id})=>{localStorage.owned='yes';return {productID:id}}
+        }},
+        adv:{showRewardedVideo:({callbacks:c})=>{if(window.earn)c.onRewarded();c.onClose()}}
+      })}
+    `,
+      })
+    if (url.hostname === 'test.invalid' && zip[file])
+      return route.fulfill({
+        body: Buffer.from(zip[file]),
+        contentType: {
+          html: 'text/html; charset=utf-8',
+          js: 'text/javascript',
+          css: 'text/css',
+          webp: 'image/webp',
+          woff2: 'font/woff2',
+          svg: 'image/svg+xml',
+        }[file.split('.').pop()],
+      })
+    errors.push('Unexpected request: ' + url.href.slice(0, 150))
+    return route.abort()
+  })
+  await page.goto('https://test.invalid/index.html?vk_user_id=23&vk_client=' + client)
+  await page.waitForSelector('#go:enabled')
+  return page
+}
+const act = (name) => '[data-act="' + name + '"]'
+try {
+  await mkdir('release/screens', { recursive: true })
+  const page = await open('offline', { viewport: { width: 1060, height: 640 } })
+  await page.screenshot({ path: 'release/screens/gameplay.jpg', quality: 92 })
+
+  await page.tap('#go')
+  await page.waitForSelector('#nitro')
+  await page.keyboard.down('Space')
+  await page.waitForFunction(() => Number(document.querySelector('#speed').textContent) > 40)
+  await page.keyboard.up('Space')
+  await page.click('#menu')
+  await page.click(act('map'))
+  assert.equal(await page.locator('.levels button:enabled').count(), 1)
+  await page.click(act('back'))
+  await page.click(act('play'))
+  await page.close()
+  const late = await open('web', {
+    viewport: { width: 390, height: 844 },
+    seed: { ...fresh(), level: 160, stars: Array(159).fill(3) },
+  })
+  assert.match(await late.textContent('#course'), /160/)
+  await late.tap('#go')
+  await late.waitForTimeout(360)
+  await late.screenshot({ path: 'release/screens/mobile.jpg', quality: 88 })
+  await late.close()
+  console.log('Offline and web builds OK')
+  for (const [mode, client] of [
+    ['vk', 'vk'],
+    ['vk', 'ok'],
+    ['yandex-ads', 'ya'],
+    ['yandex', 'ya'],
+  ]) {
+    const p = await open(mode, { client, viewport: { width: 672, height: 384 } })
+    const click = (name) => p.click(act(name))
+    await p.click('#menu')
+    if (mode === 'vk') {
+      assert.match(await p.textContent('#who'), client === 'ok' ? /Одноклассники/ : /ВКонтакте/)
+      await click('profile')
+      await p.waitForFunction(() => document.querySelector('#who')?.textContent.includes('Марина'))
+      await click('shop')
+      await click('ad')
+      await p.waitForFunction(() => window.vkCalls.includes('VKWebAppStorageSet'))
+      const calls = await p.evaluate(() => window.vkCalls)
+      for (const method of ['Init', 'StorageGet', 'StorageSet', 'CheckNativeAds', 'ShowNativeAds'])
+        assert.ok(calls.includes('VKWebApp' + method), method)
+    } else {
+      await click('login')
+      await p.waitForSelector('dialog', { state: 'hidden' })
+      await p.click('#menu')
+      assert.match(await p.textContent('#who'), /Кира/)
+      await click('shop')
+      await click('ad')
+      await p.waitForFunction(() =>
+        document.querySelector('dialog').textContent.includes('Просмотр не завершён')
+      )
+      assert.match(await p.textContent('dialog p'), /^0 /)
+      await p.evaluate(() => (window.earn = true))
+      await click('ad')
+      const calls = await p.evaluate(() => window.calls)
+      assert.ok(calls.includes('ready'))
+      assert.equal(calls.includes('payments'), mode === 'yandex')
+    }
+    await p.waitForFunction(() => document.querySelector('dialog p')?.textContent.startsWith('40 '))
+    if (mode === 'yandex') {
+      await click(4)
+      await p.waitForFunction(() => localStorage.owned)
+      await p.reload()
+      await p.waitForSelector('#go:enabled')
+      await p.click('#menu')
+      await click('shop')
+      assert.match(await p.textContent(act(4)), /Выбрано/)
+    } else assert.equal(await p.locator(act(4)).count(), 0)
+    await p.close()
+    console.log(mode, client, 'mock platform OK')
+  }
+  assert.deepEqual(errors, [])
+} finally {
+  if (errors.length) console.error(errors)
+  await browser.close()
+}

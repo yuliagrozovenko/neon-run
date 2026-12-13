@@ -1,0 +1,105 @@
+import { clamp, random } from './campaign.js'
+export const chapters = [
+  'Неон-Сити',
+  'Сектор Дельта',
+  'Эстакада',
+  'Южный залив',
+  'Высотки',
+  'Порт Сириус',
+  'Огни востока',
+  'Большое кольцо',
+  'Полуночный пик',
+  'Последний луч',
+]
+export const lanes = [-0.72, -0.24, 0.24, 0.72]
+export function race(level) {
+  const rand = random(4800 + level)
+  const rank = (level - 1) / 159
+  const length = Math.floor(1100 + rank * 850 + ((level - 1) % 8) * 48)
+  const max = 54 + rank * 15
+  const limit = Math.ceil(length / max + 7 - rank * 3)
+  const traffic = []
+  const gap = 90 - rank * 34
+  for (let d = 80; d < length; d += gap + rand() * 42) {
+    const lane = Math.floor(rand() * 4)
+    const double = rand() < 0.13 + rank * 0.4
+    const other = (lane + 1 + Math.floor(rand() * 3)) % 4
+    const speed = 14 + rand() * 9
+    traffic.push({ d, lane, v: speed, paint: 1 + Math.floor(rand() * 5) })
+    if (double) traffic.push({ d, lane: other, v: speed, paint: 2 + Math.floor(rand() * 4) })
+  }
+  for (let d = 100; d < length - 20; d += 95 + rand() * 48)
+    traffic.push({ d, lane: Math.floor(rand() * 4), v: 0, energy: true })
+  return {
+    level,
+    length,
+    max,
+    limit,
+    traffic,
+    d: 0,
+    v: 0,
+    x: 0,
+    energy: 65,
+    health: 4,
+    boost: false,
+    elapsed: 0,
+    inv: 0,
+    flash: 0,
+    count: 0,
+    passed: 0,
+    lean: 0,
+    turn: rank * 0.12 + 0.13,
+    phase: rand() * 8,
+    progress: 0,
+    result: null,
+  }
+}
+export function curve(s, d) {
+  return Math.sin(s.phase + d * 0.006) * s.turn + Math.sin(d * 0.014 + s.level) * 0.068
+}
+export function step(s, input, dt, emit = () => {}) {
+  if (s.result) return
+  s.elapsed += dt
+  s.inv = Math.max(0, s.inv - dt)
+  s.flash = Math.max(0, s.flash - dt)
+  s.boost = !!(input.boost && s.energy > 0)
+  if (s.boost) s.energy = Math.max(0, s.energy - dt * 28)
+  const top = s.max * (s.boost ? 1.52 : 1) * (input.brake ? 0.54 : 1)
+  s.v = clamp(s.v + clamp(top - s.v, -50 * dt, dt * (s.boost ? 38 : 22)), 0, 110)
+  const steer = input.steer || 0
+  s.lean += (steer - s.lean) * Math.min(1, dt * 12)
+  s.x = clamp(s.x + (steer * 1.65 - ((curve(s, s.d) * s.v) / s.max) * 0.64) * dt, -0.93, 0.93)
+  if (Math.abs(s.x) > 0.88) s.v = Math.min(s.v, s.max * 0.72)
+  s.d += s.v * dt
+  s.progress = Math.min(1, s.d / s.length)
+  for (const t of s.traffic) {
+    if (t.done) continue
+    t.d += t.v * dt
+    const z = t.d - s.d
+    const dx = Math.abs(lanes[t.lane] - s.x)
+    if (Math.abs(z) < 3.7 && dx < (t.energy ? 0.203 : 0.26)) {
+      t.done = true
+      if (t.energy) {
+        s.energy = Math.min(100, s.energy + 34)
+        s.count++
+        emit('charge')
+      } else if (!s.inv) {
+        s.health--
+        s.v *= 0.44
+        s.flash = 0.34
+        s.inv = 1.35
+        emit('hit')
+      }
+    } else if (z < -4) {
+      t.done = true
+      if (!t.energy) s.passed++
+    }
+  }
+  if (s.health <= 0 || s.elapsed >= s.limit)
+    s.result = { stars: 0, text: s.health ? 'Время вышло' : 'Машина повреждена' }
+  else if (s.d >= s.length)
+    s.result = {
+      stars: 1 + Number(s.health === 4) + Number(s.elapsed <= s.limit - 3),
+      text: `${s.elapsed.toFixed(1)} с · Обгонов ${s.passed}`,
+    }
+}

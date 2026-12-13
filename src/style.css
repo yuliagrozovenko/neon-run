@@ -1,0 +1,301 @@
+@import './base.css';
+@font-face {
+  font-family: Title;
+  src: url('@fontsource/russo-one/files/russo-one-cyrillic-400-normal.woff2');
+  unicode-range: U+0400-04ff;
+}
+@font-face {
+  font-family: Title;
+  src: url('@fontsource/russo-one/files/russo-one-latin-400-normal.woff2');
+}
+:root {
+  --accent: #65fff1;
+  --on: #0a1039;
+  --ink: #f3f5ff;
+  --back: #110a37;
+  --panel: #110d30;
+  --line: #5b477d;
+  --surface: #211641;
+  --radius: 3px;
+}
+#scene {
+  position: absolute;
+  inset: 0;
+}
+header,
+.speed,
+.launch,
+#nitro,
+.steer,
+#note {
+  position: absolute;
+  z-index: 2;
+}
+header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 18px;
+  padding: max(18px, env(safe-area-inset-top)) 3vw 4vh;
+  background: linear-gradient(#0b0327c9, transparent);
+}
+header b,
+.speed b,
+#nitro,
+#note {
+  font: 400 clamp(18px, 3.8vh, 42px)/1 Title;
+  letter-spacing: 0.02em;
+}
+#menu {
+  background: #160f42aa;
+  border: 1px solid #9398cb70;
+  transform: skewX(-7deg);
+  color: #e6e2ff;
+}
+header small {
+  display: block;
+  color: #a6f6ff;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: clamp(10px, 1.35vh, 16px);
+  margin-bottom: 3px;
+}
+.location b {
+  font-size: clamp(15px, 2.4vh, 30px);
+}
+.clock {
+  text-align: right;
+  margin-left: auto;
+}
+.time {
+  position: absolute;
+  text-align: center;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22vw;
+}
+.time b {
+  font-size: clamp(18px, 3vh, 36px);
+}
+i {
+  display: block;
+  height: 6px;
+  transform: skewX(-17deg);
+  background: #d7e9ff3a;
+  overflow: hidden;
+  margin-top: 7px;
+}
+em {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  box-shadow: 0 0 8px #2ceff6;
+}
+h1 {
+  position: absolute;
+  top: 15.5%;
+  left: 50%;
+  text-transform: uppercase;
+  text-align: center;
+  font-size: min(10.3vw, 9.3vh);
+  letter-spacing: -0.04em;
+  transform: translateX(-50%) skewX(-11deg) rotate(-3deg);
+  text-shadow:
+    0 0.06em #6116a8,
+    0 0.09em #130b3c,
+    0 6px 20px #411685;
+  line-height: 0.87;
+  color: #fff;
+}
+h1 span {
+  font-size: 1.26em;
+  color: #6dfff9;
+  text-shadow:
+    0 0.045em #1963b1,
+    0 0.084em #331155,
+    0 0.11em #ff297f;
+}
+.launch {
+  bottom: 2.6vh;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  width: 96vw;
+}
+#go {
+  font: 400 clamp(20px, 3.5vh, 38px) Title;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 0.35em 2em;
+  transform: skewX(-12deg);
+  box-shadow: 5px 5px #fc316d;
+}
+#go span {
+  font-size: 0.77em;
+}
+.launch p {
+  margin: 1.5vh auto 0;
+  font-size: clamp(12px, 1.8vh, 19px);
+  text-shadow: 1px 2px 3px #100525;
+}
+.speed {
+  bottom: 5vh;
+  left: 4vw;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 3px #100525;
+}
+.speed b {
+  font-size: clamp(40px, 8vh, 94px);
+  display: inline-block;
+  transform: skewX(-10deg);
+}
+#health {
+  display: flex;
+  gap: 6px;
+  transform: skewX(-17deg);
+  margin: 7px 0;
+}
+#health span {
+  width: clamp(20px, 3.1vw, 62px);
+  height: 10px;
+  background: #ff376e;
+  box-shadow: 0 0 8px #ff206e;
+}
+#health span.empty {
+  background: #482543;
+  box-shadow: none;
+}
+#nitro {
+  right: 4vw;
+  bottom: 5vh;
+  transform: skewX(-10deg);
+  color: var(--accent);
+  border: 2px solid currentColor;
+  padding: 0.5em 1em;
+  background: #100829a0;
+  touch-action: none;
+}
+#nitro.lit {
+  background: var(--accent);
+  color: #0a1039;
+}
+#nitro.lit em {
+  background: #151048;
+}
+#note {
+  top: 21%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: #fff;
+  text-shadow: 0 3px 4px #62146a;
+  pointer-events: none;
+}
+.steer {
+  display: none;
+  bottom: 4vh;
+  left: 4vw;
+  gap: 12px;
+}
+.steer button {
+  width: clamp(56px, 8vw, 82px);
+  height: clamp(58px, 8vw, 84px);
+  font: 48px/0.7 Title;
+  border: 1px solid #fff9;
+  background: #140b31af;
+  transform: skewX(-8deg);
+  touch-action: none;
+}
+@media (pointer: coarse), (max-width: 740px) {
+  .steer {
+    display: flex;
+  }
+  .speed {
+    left: 50%;
+    bottom: 3.2vh;
+    transform: translateX(-50%);
+  }
+  .speed b {
+    font-size: clamp(25px, 4.2vh, 46px);
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  header {
+    gap: 10px;
+    padding-top: 3vh;
+  }
+  .time {
+    top: 11.5vh;
+    width: 50%;
+  }
+  .time small {
+    display: none;
+  }
+  h1 {
+    top: 21%;
+    font-size: min(12vw, 8.5vh);
+  }
+  .clock b {
+    font-size: 24px;
+  }
+  .location b {
+    font-size: 16px;
+  }
+  .speed {
+    bottom: 14vh;
+    font-size: 12px;
+  }
+  .speed b {
+    font-size: 36px;
+  }
+  #nitro {
+    font-size: 21px;
+    padding: 0.62em 1em;
+    bottom: 4vh;
+  }
+  .launch {
+    bottom: 5vh;
+  }
+  .launch p {
+    margin-top: 2.5vh;
+  }
+  #go {
+    font-size: 25px;
+  }
+  #note {
+    top: 24%;
+    font-size: 20px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  header {
+    padding: 9px 3vw;
+    gap: 10px;
+  }
+  .time small {
+    display: none;
+  }
+  .launch {
+    bottom: 1.2vh;
+  }
+  #go {
+    font-size: 17px;
+  }
+  .launch p {
+    margin-top: 6px;
+    font-size: 11px;
+  }
+  h1 {
+    top: 17%;
+    font-size: 8.6vh;
+  }
+  .speed {
+    bottom: 1.5vh;
+  }
+  #nitro {
+    font-size: 17px;
+  }
+  .steer button {
+    height: 44px;
+  }
+}
