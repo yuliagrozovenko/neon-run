@@ -5,6 +5,7 @@ import { createHash, createHmac } from 'node:crypto'
 import { connectOrders } from '../src/vk-store.js'
 
 test('VK проверяет подпись, среду, цену, повторные уведомления и возврат', (t) => {
+  assert.throws(() => createOrders({ appId: '12345', secret: 'fixture', price: 2 ** 53, path: ':memory:' }))
   const secret = 'fixture',
     appId = '12345'
   const server = createOrders({ appId, secret, price: 15, path: ':memory:', now: () => 1800000000000 })
@@ -41,6 +42,7 @@ test('VK проверяет подпись, среду, цену, повторн
   const order = { item_id: item.item, item_price: '15', status: 'chargeable' }
   const status = (data) => send('order_status_change_test', data)
   assert.ok(status({ ...order, item_price: 1 }).error)
+  assert.ok(status({ ...order, item_price: '15e0' }).error)
   assert.ok(status({ ...order, receiver_id: '88' }).error)
   assert.equal(check(), false)
   const first = status(order)

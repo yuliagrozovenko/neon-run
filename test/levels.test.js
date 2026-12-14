@@ -56,3 +56,13 @@ test('pads refill nitro, crashes have a cooldown, timeout stops simulation', () 
   step(s, { boost: true }, 1 / 90)
   assert.equal(s.d, end)
 })
+test('nitro events report only the energy actually stored', () => {
+  const s = race(1)
+  s.traffic = [{ d: 0, v: 0, energy: true, lane: 1 }]
+  s.x = lanes[1]
+  s.energy = 95
+  const events = []
+  step(s, {}, 1 / 90, (...e) => events.push(e))
+  assert.deepEqual(events, [['charge', 5]])
+  assert.equal(s.energy, 100)
+})

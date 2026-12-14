@@ -1,6 +1,11 @@
 import { connect, storage } from './platform.js'
-import { win, LEVELS } from './campaign.js'
+import { win, LEVELS, CHAPTER, chapter } from './campaign.js'
 export const $ = (id) => document.getElementById(id)
+export function label(id, value) {
+  const el = $(id)
+  const next = String(value)
+  if (el.textContent !== next) el.textContent = next
+}
 export function button(id, text, cls = '') {
   return `<button data-act="${id}" class="${cls}">${text}</button>`
 }
@@ -129,7 +134,7 @@ export async function session(options) {
         s.level++
         load()
       },
-      levels: () => stages(Math.floor((s.level - 1) / 16), result),
+      levels: () => stages(chapter(s.level), result),
       shop: () => shop(result),
     }
     function result() {
@@ -149,14 +154,15 @@ export async function session(options) {
     }
     result()
   }
-  function stages(page = Math.floor((api.data.level - 1) / 16), back = menu) {
+  function stages(page = chapter(api.data.level), back = menu) {
+    const pages = options.chapters.length
     const handlers = {
-      prev: () => stages((page + 9) % 10, back),
-      next: () => stages((page + 1) % 10, back),
+      prev: () => stages((page + pages - 1) % pages, back),
+      next: () => stages((page + 1) % pages, back),
       back,
     }
-    const levels = Array.from({ length: 16 }, (_, i) => {
-      const level = page * 16 + i + 1
+    const levels = Array.from({ length: CHAPTER }, (_, i) => {
+      const level = page * CHAPTER + i + 1
       if (level > api.data.stars.length + 1) return `<button disabled>${level}</button>`
       handlers[level] = () => {
         if (level === api.data.level && !finished) {

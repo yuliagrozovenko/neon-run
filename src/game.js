@@ -1,4 +1,4 @@
-import { clamp, random } from './campaign.js'
+import { LEVELS, clamp, random } from './campaign.js'
 export const chapters = [
   'Неон-Сити',
   'Сектор Дельта',
@@ -14,7 +14,7 @@ export const chapters = [
 export const lanes = [-0.72, -0.24, 0.24, 0.72]
 export function race(level) {
   const rand = random(4800 + level)
-  const rank = (level - 1) / 159
+  const rank = (level - 1) / (LEVELS - 1)
   const length = Math.floor(1100 + rank * 850 + ((level - 1) % 8) * 48)
   const max = 54 + rank * 15
   const limit = Math.ceil(length / max + 7 - rank * 3)
@@ -80,9 +80,10 @@ export function step(s, input, dt, emit = () => {}) {
     if (Math.abs(z) < 3.7 && dx < (t.energy ? 0.203 : 0.26)) {
       t.done = true
       if (t.energy) {
-        s.energy = Math.min(100, s.energy + 34)
+        const gain = Math.min(100 - s.energy, 34)
+        s.energy += gain
         s.count++
-        emit('charge')
+        emit('charge', gain)
       } else if (!s.inv) {
         s.health--
         s.v *= 0.44

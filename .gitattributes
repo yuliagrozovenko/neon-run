@@ -4,3 +4,4 @@
 *.jpg binary
 *.zip binary
 release/NeonRun.html binary
+release/** linguist-generated=true

@@ -1,4 +1,6 @@
+export const CHAPTER = 16
 export const LEVELS = 160
+export const chapter = (level) => Math.floor((level - 1) / CHAPTER)
 export function fresh() {
   return { v: 1, updated: 0, stars: [], level: 1, credits: 0, skin: 0, owned: [0], sound: true, run: null }
 }
@@ -25,6 +27,7 @@ export function readSave(raw) {
       typeof s.sound !== 'boolean'
     )
       return null
+    if (s.skin !== 4 && !s.owned.includes(s.skin)) return { ...s, skin: 0 }
     return s
   } catch {
     return null

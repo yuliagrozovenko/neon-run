@@ -1,8 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { stringify } from 'node:querystring'
 import { DatabaseSync } from 'node:sqlite'
-
-const product = 'prism_paint'
+import { PRODUCT as product } from '../src/product.js'
 const digits = (s) => /^[1-9]\d{0,15}$/.test(s) && Number.isSafeInteger(Number(s))
 const equal = (a, b) =>
   typeof b === 'string' &&
@@ -14,7 +13,7 @@ export function createOrders({ appId, secret, price, path, mode = 'test', now = 
   if (
     !digits(appId) ||
     !secret ||
-    !Number.isInteger(price) ||
+    !Number.isSafeInteger(price) ||
     price < 1 ||
     !path ||
     !['test', 'live'].includes(mode)
@@ -106,6 +105,7 @@ export function createOrders({ appId, secret, price, path, mode = 'test', now = 
       !row ||
       row.receiver !== user_id ||
       item_id !== product ||
+      !digits(item_price) ||
       Number(item_price) !== row.price ||
       !['chargeable', 'refunded'].includes(status)
     )

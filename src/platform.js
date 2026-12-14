@@ -1,6 +1,6 @@
 import { fresh, readSave } from './campaign.js'
-
-export const PRODUCT = 'prism_paint'
+import { PRODUCT } from './product.js'
+export { PRODUCT }
 const key = 'neon_run_v1'
 function limit(promise, ms = 3500) {
   let timer
@@ -165,34 +165,43 @@ export function storage(platform) {
   let timer,
     pending,
     writing = false,
+    retries = 0,
     disposed = false
   async function flush() {
     if (disposed || writing || !pending) return
     writing = true
+    clearTimeout(timer)
     const next = pending
     pending = null
     try {
       await write(next)
+      retries = 0
     } catch {
-      pending ??= next
+      // A newer snapshot supersedes this one. Stop retrying an offline service after two retries.
+      if (!pending) {
+        pending = next
+        retries++
+      }
     } finally {
       writing = false
-      if (pending && pending !== next) schedule()
+      if (pending && !disposed && retries <= 2) schedule()
     }
   }
   function schedule() {
     clearTimeout(timer)
-    timer = setTimeout(flush, 1700)
+    timer = setTimeout(flush, 1700 * 2 ** retries)
   }
   function persist(immediate = false) {
+    if (disposed) return
     state.updated = Math.max(state.updated + 1, Date.now())
     try {
       localStorage.setItem(localKey, JSON.stringify(state))
     } catch {
       /* remote may work */
     }
-    if (!write || disposed) return
+    if (!write) return
     pending = structuredClone(state)
+    retries = 0
     if (immediate) flush()
     else schedule()
   }

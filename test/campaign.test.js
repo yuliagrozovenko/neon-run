@@ -16,3 +16,16 @@ test('progress is sequential and rewards only improvements plus first milestone 
   assert.equal(s.credits, 5600)
   assert.equal(readSave({ ...s, level: 161 }), null)
 })
+
+import { CHAPTER, chapter } from '../src/campaign.js'
+import { chapters } from '../src/game.js'
+test('boundaries match the map and stale cosmetic selection keeps progress', () => {
+  assert.equal(chapters.length * CHAPTER, LEVELS)
+  for (let i = 0; i < chapters.length; i++) {
+    assert.equal(chapter(i * CHAPTER + 1), i)
+    assert.equal(chapter((i + 1) * CHAPTER), i)
+  }
+  const s = { ...fresh(), skin: 2, credits: 30 }
+  assert.deepEqual(readSave(s), { ...s, skin: 0 })
+  assert.equal(readSave({ ...s, skin: 4 }).skin, 4)
+})

@@ -1,13 +1,10 @@
-import { chromium } from 'playwright-core'
+import { launchBrowser } from './browser.mjs'
 import { readFile, mkdir } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
 import { fresh } from '../src/campaign.js'
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 const errors = []
 async function open(mode, { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok' } = {}) {
   const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: 'reduce' })

@@ -1,8 +1,8 @@
 import './style.css'
-import { $, session } from './session.js'
+import { $, session, label } from './session.js'
 import { chapters, race, step } from './game.js'
 import { scene } from './scene.js'
-import { clamp } from './campaign.js'
+import { chapter, clamp } from './campaign.js'
 const options = {
   title: 'Неоновый заезд',
   map: 'Выбор трассы',
@@ -34,7 +34,7 @@ function load(level) {
   ready = true
   dtBank = 0
   textUntil = 0
-  $('district').textContent = chapters[Math.floor((level - 1) / 16)]
+  $('district').textContent = chapters[chapter(level)]
   $('course').textContent = 'Трасса ' + String(level).padStart(2, '0')
   $('dash').hidden = true
   $('splash').hidden = false
@@ -92,17 +92,17 @@ canvas.onpointermove = (e) => {
   if (drag?.id === e.pointerId) drag.dir = clamp((e.clientX - drag.x) / 55, -1, 1)
 }
 canvas.onlostpointercapture = () => (drag = null)
-function emit(type) {
+function emit(type, gain) {
   const hit = type === 'hit'
-  $('note').textContent = hit ? 'Контакт' : 'Нитро +34'
+  $('note').textContent = hit ? 'Контакт' : gain > 0 ? 'Нитро +' + Math.round(gain) : 'Нитро заполнено'
   textUntil = state.elapsed + 0.74
   app.beep(hit ? 32 : 83, 0.18, hit ? 'sawtooth' : 'sine', 0.055)
 }
 function update() {
   const s = state
-  $('speed').textContent = Math.round(s.v * 3.6)
-  $('meters').textContent = Math.ceil(Math.max(0, s.length - s.d)) + ' м'
-  $('timer').textContent = Math.max(0, s.limit - s.elapsed).toFixed(1) + ' с'
+  label('speed', Math.round(s.v * 3.6))
+  label('meters', Math.ceil(Math.max(0, s.length - s.d)) + ' м')
+  label('timer', Math.max(0, s.limit - s.elapsed).toFixed(1) + ' с')
   $('progress').style.width = s.progress * 100 + '%'
   $('boost').style.width = s.energy + '%'
   $('nitro').classList.toggle('lit', s.boost)

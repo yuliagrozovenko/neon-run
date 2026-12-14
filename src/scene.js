@@ -1,3 +1,4 @@
+import { chapter } from './campaign.js'
 import skyURL from './art/city.webp'
 import carURL from './art/car.webp'
 import { curve, lanes } from './game.js'
@@ -153,7 +154,7 @@ export async function scene(canvas) {
     const sw = Math.max(w * 1.07, horizon * 2.35)
     const sh = (sw * sky.height) / sky.width
     ctx.save()
-    const hue = [0, 18, 305, 15, 320, 350, 34, 296, 22, 342][Math.floor((s.level - 1) / 16)]
+    const hue = [0, 18, 305, 15, 320, 350, 34, 296, 22, 342][chapter(s.level)]
     ctx.drawImage(skyline(hue), (w - sw) / 2 - heading * 32, horizon - sh + 3, sw, sh)
     ctx.restore()
     const road = ctx.createLinearGradient(0, horizon, 0, h)
