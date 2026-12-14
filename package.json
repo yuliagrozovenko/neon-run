@@ -3,13 +3,13 @@
   "version": "1.0.0",
   "description": "Неоновый заезд",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "vite --host 0.0.0.0 --port 3001",
     "test": "node --test test/*.test.js",
     "build": "vite build",
     "package": "node scripts/package.mjs",
     "smoke": "node scripts/smoke.mjs",
     "verify": "npm test && npm run package && npm run smoke",
-    "orders": "node server/index.js",
+    "orders": "node --env-file-if-exists=.env.orders server/index.js",
     "build:vk-paid": "vite build --mode vk-paid --outDir dist/vk-paid"
   },
   "type": "module",

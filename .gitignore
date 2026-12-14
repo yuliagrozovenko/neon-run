@@ -2,6 +2,8 @@ node_modules/
 dist/
 release/screens/
 .env*
+!.env.orders.example
 *.log
 *.db*
+*.sqlite*
 playwright-report/
