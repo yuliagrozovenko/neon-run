@@ -5,6 +5,7 @@ import { replayScope } from './replay.js'
 import { raceAudio } from './audio.js'
 import { sprintCup, stages as sprintStages } from './sprint.js'
 import { sprintPanel } from './sprint-panel.js'
+import { debriefPanel, raceDebrief } from './sprint-debrief.js'
 export const $ = (id) => document.getElementById(id)
 export function label(id, value) {
   const el = $(id)
@@ -150,18 +151,32 @@ export async function session(options) {
     leg = -1
     load(true)
   }
-  function sprintBoard(last = null) {
+  function sprintBoard(last = null, returning = false) {
     const panel = sprintPanel(cup, last, driveSprint, leaveSprint, button)
+    if (last?.debrief) panel.handlers.debrief = () => showDebrief(last)
     show(
       'Кубок «Три огня»',
       panel.content,
       panel.handlers,
       leaveSprint,
-      last ? (last.failed ? 'loss' : 'sprint') : null
+      last && !returning ? (last.failed ? 'loss' : 'sprint') : null
     )
-    modal.querySelector('[data-act=drive]').focus({ preventScroll: true })
+    modal
+      .querySelector(returning ? '[data-act=debrief]' : '[data-act=drive]')
+      .focus({ preventScroll: !returning })
   }
-  function finishSprint(result, elapsed, lap) {
+  function showDebrief(last) {
+    const back = () => sprintBoard(last, true)
+    const level = sprintStages[last.index].level
+    show(
+      'Разбор · Трасса №' + level,
+      debriefPanel(last.debrief, level, button),
+      { 'debrief-back': back, 'debrief-retry': () => driveSprint(last.index) },
+      back
+    )
+    modal.querySelector('.sprint-detail-body').focus({ preventScroll: true })
+  }
+  function finishSprint(result, elapsed, lap, reference) {
     if (finished || leg < 0) return
     finished = true
     if (api.replayScope !== cup.scope) {
@@ -173,9 +188,11 @@ export async function session(options) {
       )
       return
     }
-    sprintBoard(
-      result.stars ? { index: leg, ms: cup.finish(leg, elapsed, lap) } : { index: leg, failed: result.text }
-    )
+    if (result.stars) {
+      // Эталон выбран до старта. Не подменяем его только что записанной попыткой.
+      const debrief = raceDebrief(lap, reference)
+      sprintBoard({ index: leg, ms: cup.finish(leg, elapsed, lap), debrief })
+    } else sprintBoard({ index: leg, failed: result.text })
   }
   function finish(stars, summary, achieved = false, replay = null) {
     if (finished) return

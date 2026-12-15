@@ -77,8 +77,9 @@ const dash = {
 function load(level) {
   state = race(level)
   scope = app.replayScope
-  const track = scope && trackReplay(state)
   sprint = app.sprint
+  // Даже без записи личного призрака кубок может показать отрезки текущей попытки.
+  const track = (scope || sprint) && trackReplay(state)
   const best = personalBest(device, scope, track)
   reference = sprint ? sprint.ghost(best) : best
   recorder = track && lapRecorder(track)
@@ -289,7 +290,7 @@ function frame(now) {
     }
     update()
     if (state.result && sprint) {
-      app.finishSprint(state.result, state.elapsed, currentLap())
+      app.finishSprint(state.result, state.elapsed, currentLap(), reference)
     } else if (state.result) {
       const contract = objective(state)
       const summary = state.mission ? contract.text : 'Арки ' + state.cleared + '/' + state.gates.length

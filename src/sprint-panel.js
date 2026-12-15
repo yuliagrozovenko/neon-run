@@ -1,4 +1,5 @@
 import { lapTime, timeGap } from './replay.js'
+import { debriefBadge } from './sprint-debrief.js'
 import { gold, silver, stages, standings } from './sprint.js'
 
 export function sprintPanel(cup, last, start, exit, button) {
@@ -28,6 +29,15 @@ export function sprintPanel(cup, last, start, exit, button) {
   const status = last
     ? `<p class="sprint-last">№${stages[last.index].level} · ${last.failed || 'Финиш ' + lapTime(last.ms) + (last.ms > cup.times[last.index] ? ' · Лучшее сохранено' : '')}</p>`
     : ''
+  const brief = last?.debrief
+    ? button(
+        'debrief',
+        `<span>Разбор заезда</span><small>${debriefBadge(last.debrief)} ❯</small>`,
+        'sprint-brief'
+      )
+    : last && !last.failed
+      ? '<p class="sprint-detail-meta">Нет замеров отрезков этой попытки.</p>'
+      : ''
   const caption = last?.failed || complete ? 'Повторить' : last || chosen > 0 ? 'Дальше' : 'Старт'
   const note = cup.temporary ? 'Только до перезагрузки' : 'На этом устройстве'
   return {
@@ -37,6 +47,7 @@ export function sprintPanel(cup, last, start, exit, button) {
       <div class="sprint-table">
       <div class="sprint-score">${complete ? medal + ' · ' + lapTime(total) : 'Финиши · ' + cup.times.filter((v) => v !== null).length + ' из 3'}</div>
       ${status}
+      ${brief}
       <div class="sprint-head"><span>Трасса</span><span>Цель</span><span>Лучшее</span><span>±</span></div>
       ${rows}
       </div>

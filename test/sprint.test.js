@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { race, step } from '../src/game.js'
 import { lapRecorder, trackReplay, REPLAY_KEY, saveBest } from '../src/replay.js'
+import { debriefBadge, debriefPanel, raceDebrief } from '../src/sprint-debrief.js'
 import { sprintCup, stages, standings } from '../src/sprint.js'
 
 function storage() {
@@ -100,4 +101,58 @@ test('damaged, disabled or full storage does not prevent play or leak unverified
   assert.equal(standings(guest.times).medal, 'Бронза')
   assert.equal(guest.ghost(0, null), null)
   assert.ok(guest.temporary)
+})
+
+test('debrief picks the slowest individual segment even when every checkpoint is cumulatively faster', () => {
+  const prior = { level: 1, length: 1100, fingerprint: 18, splits: [6000, 12000, 18000, 24000] }
+  const lap = { ...prior, splits: [5400, 11800, 17900, 23900] }
+  const debrief = raceDebrief(lap, prior)
+  assert.deepEqual(
+    debrief.rows.map((r) => r.time),
+    [5400, 6400, 6100, 6000]
+  )
+  assert.deepEqual(
+    debrief.rows.map((r) => r.gap),
+    [-600, 400, 100, 0]
+  )
+  assert.equal(debrief.worst, 1)
+  assert.equal(debrief.previous, 24000)
+  // Уже сохранённый результат может обновиться; разбор не должен начать сравнивать его с собой.
+  prior.splits.splice(0, 4, ...lap.splits)
+  assert.equal(debrief.rows[1].goal, 6000)
+  assert.match(debriefBadge(debrief), /25–50% · \+0,400/)
+  assert.match(
+    debriefPanel(debrief, 1, () => ''),
+    /25–50% за 6,000/
+  )
+})
+
+test('debrief omits invalid baselines, reports ties and faster laps, and never hides millisecond differences', () => {
+  const lap = { level: 1, length: 1100, fingerprint: 18, splits: [5000, 10000, 15000, 20000] }
+  assert.equal(raceDebrief(null, lap), null)
+  assert.equal(raceDebrief({ ...lap, splits: [5000, 5000, 10000, 20000] }, lap), null)
+  for (const prior of [
+    null,
+    { ...lap, level: 2 },
+    { ...lap, length: 1050 },
+    { ...lap, fingerprint: 19 },
+    { ...lap, splits: [5000, 10000, 15000] },
+  ]) {
+    const data = raceDebrief(lap, prior)
+    assert.equal(data.previous, null)
+    assert.deepEqual(
+      data.rows.map((r) => r.time),
+      [5000, 5000, 5000, 5000]
+    )
+    assert.doesNotMatch(
+      debriefPanel(data, 1, () => ''),
+      /К рекорду/
+    )
+  }
+  assert.equal(debriefBadge(raceDebrief(lap, lap)), 'На всех вровень')
+  const slower = { ...lap, splits: [5001, 10002, 15003, 20004] }
+  assert.equal(debriefBadge(raceDebrief(lap, slower)), 'Без отставания')
+  const gains = raceDebrief(slower, lap)
+  assert.equal(gains.worst, 0)
+  assert.match(debriefBadge(gains), /0–25% · \+0,001/)
 })
