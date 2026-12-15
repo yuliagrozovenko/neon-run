@@ -1,6 +1,7 @@
 import { boutique } from './boutique.js'
 import { connect, storage } from './platform.js'
 import { contract, win, LEVELS, chapter, chapterRange } from './campaign.js'
+import { replayScope } from './replay.js'
 export const $ = (id) => document.getElementById(id)
 export function label(id, value) {
   const el = $(id)
@@ -28,6 +29,10 @@ export async function session(options) {
     },
     get active() {
       return active
+    },
+    get replayScope() {
+      // Тестовые кабинеты, Vite и конфликт профиля не создают личных рекордов.
+      return replayScope(sdk, import.meta.env.DEV)
     },
     get effect() {
       return !!sdk.effect && !store.state.hideEffect
@@ -107,7 +112,7 @@ export async function session(options) {
   }
   function show(title, content, handlers, back) {
     if (pending) return
-    modal.innerHTML = `<h2>${title}</h2>${content}`
+    modal.innerHTML = `<h2 id="modal-heading">${title}</h2>${content}`
     modal.onclick = (e) => {
       const action = e.target.closest('button')?.dataset.act
       if (action && !pending && Object.hasOwn(handlers, action)) handlers[action]()
@@ -124,7 +129,7 @@ export async function session(options) {
     modal.close()
     sync()
   }
-  function finish(stars, summary, achieved = false) {
+  function finish(stars, summary, achieved = false, replay = null) {
     if (finished) return
     finished = true
     const s = api.data
@@ -153,6 +158,15 @@ export async function session(options) {
         medals +
           (extra ? '<p class="badge-win">◆ Задание выполнено · +20</p>' : '') +
           `<p>${summary}${earned ? ' · +' + earned + ' ' + options.coin : ''}</p>` +
+          (replay
+            ? `<section class="replay-result" aria-label="Личный рекорд"><p>${replay.label}</p>${
+                replay.splits.length
+                  ? '<dl>' +
+                    replay.splits.map(({ at, gap }) => `<div><dt>${at}</dt><dd>${gap}</dd></div>`).join('') +
+                    '</dl>'
+                  : ''
+              }</section>`
+            : '') +
           (stars && !complete ? button('next', options.next, 'primary') : '') +
           button('again', 'Ещё раз', stars ? '' : 'primary') +
           button('levels', options.map) +
@@ -305,11 +319,13 @@ export async function session(options) {
       : sdk.profile && !sdk.name
         ? button('profile', 'Показать имя из профиля')
         : ''
+    const ghost = game.ghostControl()
     show(
       options.title,
       button('play', started ? 'Продолжить' : 'К игре', 'primary') +
         button('map', options.map) +
         button('restart', 'Начать заново') +
+        (ghost == null ? '' : button('ghost', ghost ? 'Скрыть призрак' : 'Показать призрак')) +
         button('shop', options.shop) +
         button('help', 'Как играть') +
         button('sound', api.data.sound ? 'Звук включён' : 'Звук выключен') +
@@ -318,6 +334,11 @@ export async function session(options) {
         play: resume,
         map: () => stages(),
         restart: () => load(),
+        ghost: () => {
+          game.toggleGhost()
+          menu()
+          modal.querySelector('[data-act=ghost]')?.focus()
+        },
         shop: () => shop(),
         sound: () => {
           mute()

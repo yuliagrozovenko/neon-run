@@ -43,6 +43,7 @@
           <span id="gate-distance"></span>
           <span id="gate-lanes" role="img"><span></span><span></span><span></span><span></span></span>
         </div>
+        <p id="replay-split" aria-live="polite" hidden></p>
         <div id="note" role="status"></div>
         <button id="nitro" aria-label="Нитро">
           <span>НИТРО</span><i><em id="boost"></em></i>
@@ -52,7 +53,7 @@
         </div>
       </div>
     </main>
-    <dialog id="modal"></dialog>
+    <dialog id="modal" aria-labelledby="modal-heading"></dialog>
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

@@ -4,6 +4,7 @@ import { chapters, race, step } from './game.js'
 import { scene } from './scene.js'
 import { chapter, clamp } from './campaign.js'
 import { objective } from './circuits.js'
+import { ghostAt, lapRecorder, lapTime, personalBest, saveBest, timeGap, trackReplay } from './replay.js'
 const options = {
   title: 'Неоновый заезд',
   map: 'Выбор трассы',
@@ -17,9 +18,17 @@ const options = {
   skinLabel: 'Цвет кузова',
   skins: ['Рубин', 'Лазурь', 'Янтарь', 'Орхидея', 'Хром'],
   colors: ['#ff153e', '#4598ff', '#ffc400', '#be43ec', '#c0ebed'],
-  help: '<p>Проходите световые арки. Четыре полоски сверху показывают, где будет следующая арка. Белый указатель под ними — ваша машина.</p><p>Держитесь между световыми линиями от начала коридора до арки, чтобы получить ещё 0,5 с. Если линии погасли, обычный бонус арки всё равно доступен.</p><p>Золотая арка даёт секунду, голубая пополняет нитро, зелёная чинит кузов. Со второй арки подряд получайте ещё 10 нитро. Выполните цель по аркам и финишируйте ради лицензии и 20 кредитов.</p><p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p><p>В кубках цель меняется. Линии — это полные коридоры, близкий обгон — проезд рядом с машиной, а метры нитро считают только разгон. Держитесь за движущейся машиной на небольшом расстоянии, чтобы пополнить нитро, но уйдите в соседнюю полосу до контакта. Зачётные этапы открывают следующую трассу только после выполнения цели.</p>',
+  help: '<p>Проходите световые арки. Четыре полоски сверху показывают, где будет следующая арка. Белый указатель под ними — ваша машина.</p><p>Держитесь между световыми линиями от начала коридора до арки, чтобы получить ещё 0,5 с. Если линии погасли, обычный бонус арки всё равно доступен.</p><p>Золотая арка даёт секунду, голубая пополняет нитро, зелёная чинит кузов. Со второй арки подряд получайте ещё 10 нитро. Выполните цель по аркам и финишируйте ради лицензии и 20 кредитов.</p><p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p><p>В кубках цель меняется. Линии — это полные коридоры, близкий обгон — проезд рядом с машиной, а метры нитро считают только разгон. Держитесь за движущейся машиной на небольшом расстоянии, чтобы пополнить нитро, но уйдите в соседнюю полосу до контакта. Зачётные этапы открывают следующую трассу только после выполнения цели.</p><p>После успешного финиша можно проехать рядом с призраком своего лучшего заезда. Метка каждые 25% показывает отставание (+) или опережение (−). Призрак не сталкивается с машиной. Его можно отключить в меню, а разница времени останется.</p>',
 }
 const [app, draw] = await Promise.all([session(options), scene($('scene'))])
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+const device = (() => {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+})()
 let lastDraw = 0,
   state,
   shownGate,
@@ -28,11 +37,19 @@ let lastDraw = 0,
   dtBank = 0,
   textUntil = 0,
   drag = null,
-  beat = 0
+  beat = 0,
+  scope,
+  reference,
+  recorder,
+  showGhost = true
 const keys = new Set(),
   holds = new Map()
 function load(level) {
   state = race(level)
+  scope = app.replayScope
+  const track = scope && trackReplay(state)
+  reference = personalBest(device, scope, track)
+  recorder = track && lapRecorder(track)
   ready = true
   dtBank = 0
   textUntil = 0
@@ -42,22 +59,26 @@ function load(level) {
   $('dash').hidden = true
   $('splash').hidden = false
   $('go').disabled = false
-  $('controls').textContent = state.mission
+  const controls = state.mission
     ? (state.mission.final ? 'Зачёт' : 'Цель') + ': ' + objective(state).text
     : matchMedia('(pointer:coarse)').matches
       ? 'Ведите пальцем · Удерживайте нитро'
       : '←  →  Руль     /     Пробел  Нитро'
+  $('controls').textContent = reference
+    ? 'Рекорд ' + lapTime(reference.splits[3]) + ' · ' + controls
+    : controls
   $('note').textContent = ''
   update()
 }
 function run() {
-  if (!ready || $('modal').open) return
+  if (!ready || $('modal').open || $('game').inert) return
   ready = false
   $('dash').hidden = false
   $('splash').hidden = true
   beat = 0
   app.start()
   app.beep(67, 0.24, 'triangle')
+  replayHud()
 }
 function reset() {
   keys.clear()
@@ -65,10 +86,19 @@ function reset() {
   drag = null
 }
 $('go').onclick = run
-app.attach({ load, focus: reset })
+app.attach({
+  load,
+  focus: reset,
+  ghostControl: () => (reference && !calm.matches ? showGhost : null),
+  toggleGhost: () => (showGhost = !showGhost),
+})
 addEventListener('keydown', (e) => {
   if ($('modal').open || e.repeat) return
-  if (ready && ['Space', 'Enter'].includes(e.code)) {
+  if (
+    ready &&
+    ['Space', 'Enter'].includes(e.code) &&
+    !e.target?.closest?.('button, a[href], input, select, textarea, [contenteditable=true]')
+  ) {
     e.preventDefault()
     run()
     return
@@ -161,11 +191,41 @@ function update() {
     const approach = gate && gate.start - s.d < 85 && gate.linked !== false
     label('note', approach ? 'Удержите полосу · +0,5 с' : s.drafting >= 0.25 ? 'Слипстрим · Нитро' : '')
   }
+  replayHud()
+}
+function replayHud() {
+  const el = $('replay-split')
+  el.hidden = !reference || ready || !recorder
+  if (el.hidden) return
+  const count = recorder.splits.length
+  const delta = count ? recorder.splits[count - 1] - reference.splits[count - 1] : 0
+  el.dataset.pace = delta < -4 ? 'ahead' : delta > 4 ? 'behind' : 'even'
+  label(
+    'replay-split',
+    count ? `${count * 25}% · ${timeGap(delta)}` : 'Личный рекорд · ' + lapTime(reference.splits[3])
+  )
+}
+function finishReplay() {
+  if (!recorder || !app.active || document.hidden || document.prerendering || app.replayScope !== scope)
+    return null
+  const replay = recorder.result()
+  if (!replay) return null
+  const saved = saveBest(device, scope, replay)
+  if (!saved && !reference) return null
+  return {
+    label: saved
+      ? 'Новый личный рекорд · ' + lapTime(replay.splits[3])
+      : 'Личный рекорд · ' + lapTime(reference.splits[3]),
+    splits: reference
+      ? replay.splits.map((ms, i) => ({ at: (i + 1) * 25 + '%', gap: timeGap(ms - reference.splits[i]) }))
+      : [],
+  }
 }
 function frame(now) {
   const dt = Math.min(0.09, (now - last) / 1000)
   last = now
   if (app.active) {
+    if (document.hidden || document.prerendering || app.replayScope !== scope) recorder = null
     const ids = [...holds.values()]
     const right = keys.has('ArrowRight') || keys.has('KeyD') || ids.includes('right')
     const left = keys.has('ArrowLeft') || keys.has('KeyA') || ids.includes('left')
@@ -176,7 +236,9 @@ function frame(now) {
     }
     dtBank += dt
     while (dtBank >= 1 / 90) {
+      const capture = recorder && !state.result
       step(state, inputs, 1 / 90, emit)
+      if (capture) recorder.capture(state)
       dtBank -= 1 / 90
     }
     if (state.elapsed >= beat * 0.235) {
@@ -189,11 +251,15 @@ function frame(now) {
     if (state.result) {
       const contract = objective(state)
       const summary = state.mission ? contract.text : 'Арки ' + state.cleared + '/' + state.gates.length
-      app.finish(state.result.stars, state.result.text + ' · ' + summary, contract.achieved)
+      app.finish(state.result.stars, state.result.text + ' · ' + summary, contract.achieved, finishReplay())
     }
   }
   if (!document.hidden && (app.active || now - lastDraw > 150)) {
-    draw(state, app.skin, ready, now, app.effect)
+    const ghost =
+      showGhost && recorder && !ready && !state.result && !calm.matches
+        ? ghostAt(reference, state.elapsed)
+        : null
+    draw(state, app.skin, ready, now, app.effect, ghost)
     lastDraw = now
   }
   requestAnimationFrame(frame)

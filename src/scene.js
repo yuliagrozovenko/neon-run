@@ -45,7 +45,7 @@ export async function scene(canvas) {
     p.drawImage(car, 0, 0)
     return sprite
   })
-  let w, h, ratio, filtered, lastHue
+  let w, h, ratio, filtered, lastHue, ghostCar
   function skyline(hue) {
     if (!hue) return sky
     if (hue !== lastHue) {
@@ -275,9 +275,40 @@ export async function scene(canvas) {
       }
     ctx.restore()
   }
+  function drawGhost(p, lane, opacity) {
+    if (!ghostCar) {
+      ghostCar = document.createElement('canvas')
+      ghostCar.width = car.width
+      ghostCar.height = car.height
+      const ink = ghostCar.getContext('2d')
+      ink.filter = 'grayscale(1) brightness(1.38)'
+      ink.drawImage(car, 0, 0)
+      ink.filter = 'none'
+      ink.globalCompositeOperation = 'source-atop'
+      ink.fillStyle = '#70ecff7b'
+      ink.fillRect(0, 0, car.width, car.height)
+    }
+    const width = p.r * 0.39
+    const height = (width * car.height) / car.width
+    const x = p.x + p.r * lane
+    ctx.save()
+    ctx.globalAlpha = opacity * 0.57
+    ctx.drawImage(ghostCar, x - width / 2, p.y - height, width, height)
+    if (width > 15) {
+      ctx.globalAlpha = opacity * 0.92
+      ctx.font = `bold ${Math.min(13, 8 + width * 0.07)}px Body`
+      ctx.textAlign = 'center'
+      ctx.lineWidth = 3
+      ctx.strokeStyle = '#08182f'
+      ctx.strokeText('ПРИЗРАК', x, p.y - height - 5)
+      ctx.fillStyle = '#c9ffff'
+      ctx.fillText('ПРИЗРАК', x, p.y - height - 5)
+    }
+    ctx.restore()
+  }
   let ribbon
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  return (s, skin, ready, now, aurora) => {
+  return (s, skin, ready, now, aurora, ghost = null) => {
     const district = districts[s.biome]
     const time = reduced.matches ? 0 : now * 0.001
     const mobile = w / h < 1
@@ -444,8 +475,17 @@ export async function scene(canvas) {
     const visible = s.traffic
       .filter((t) => !t.done && t.d - s.d < 300 && t.d > s.d - 4)
       .sort((a, b) => b.d - a.d)
+    const ghostZ = ghost ? ghost.d - s.d : -1
+    // Не выдаём машину игрока за призрак, пока они ещё едут в одной точке.
+    let remainingGhost =
+      !reduced.matches && ghostZ >= 0 && ghostZ < 210 && (ghostZ >= 4 || Math.abs(ghost.x - s.x) >= 0.3)
+    function ghostLayer() {
+      drawGhost(project(ghostZ), ghost.x, Math.min(1, (210 - ghostZ) / 46))
+      remainingGhost = false
+    }
     for (const t of visible) {
       const z = t.d - s.d
+      if (remainingGhost && z < ghostZ) ghostLayer()
       const p = project(z),
         x = trafficX(t)
       p.x += x * p.r
@@ -464,6 +504,7 @@ export async function scene(canvas) {
           t.sway ? Math.cos(t.d * 0.058 + t.paint) * 0.4 : 0
         )
     }
+    if (remainingGhost) ghostLayer()
     if (s.weather && !reduced.matches) {
       ctx.save()
       ctx.strokeStyle = s.weather === 1 ? '#83edff50' : '#ffc4e06b'

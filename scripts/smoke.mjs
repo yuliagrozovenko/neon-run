@@ -4,6 +4,7 @@ import { unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
 import { fresh, LEGACY_LEVELS } from '../src/campaign.js'
 import { checkRace } from './smoke-race.mjs'
+import { checkReplay } from './smoke-replay.mjs'
 import { checkInsets } from './smoke-insets.mjs'
 
 const browser = await launchBrowser()
@@ -134,6 +135,7 @@ try {
   console.log('Offline and web builds OK')
   await checkInsets(open)
   await checkRace(open)
+  await checkReplay(open)
   for (const [mode, client] of [
     ['vk', 'vk'],
     ['vk', 'ok'],
