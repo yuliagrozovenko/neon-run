@@ -3,12 +3,20 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
 import { fresh } from '../src/campaign.js'
+import { checkRace } from './smoke-race.mjs'
 
 const browser = await launchBrowser()
 const errors = []
-async function open(mode, { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok' } = {}) {
+async function open(
+  mode,
+  { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok', clock = false } = {}
+) {
   const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: 'reduce' })
   page.setDefaultTimeout(16000)
+  if (clock) {
+    await page.clock.install({ time: 0 })
+    await page.clock.pauseAt(60000)
+  }
   page.on('pageerror', (e) => errors.push(mode + ' ' + e.message))
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(mode + ' ' + m.text().slice(0, 200))
@@ -50,7 +58,8 @@ async function open(mode, { viewport = { width: 1280, height: 720 }, seed = null
         auth:{openAuthDialog:async()=>{if(window.cancelLogin)throw new Error('Cancel');localStorage.auth='true'}},
         getPlayer:async()=>({getUniqueID:()=>localStorage.auth?'123':'guest',getName:()=>'Кира',
           isAuthorized:()=>!!localStorage.auth,
-          getData:async()=>localStorage.auth?window.account||{}:{},setData:async()=>calls.push('save')}),
+          getData:async()=>localStorage.auth?window.account||{}:{},
+          setData:async(data)=>{calls.push('save'); if(data.neon_run_v1)window.lastSave=data.neon_run_v1}}),
         getPayments:async()=>{calls.push('payments');return {
           getCatalog:async()=>[{id:'prism_paint',price:'75 ЯН'}],
           getPurchases:async()=>localStorage.owned?[{productID:'prism_paint'}]:[],
@@ -106,6 +115,7 @@ try {
   await late.screenshot({ path: 'release/screens/mobile.jpg', quality: 88 })
   await late.close()
   console.log('Offline and web builds OK')
+  await checkRace(open)
   for (const [mode, client] of [
     ['vk', 'vk'],
     ['vk', 'ok'],
@@ -138,6 +148,7 @@ try {
       assert.match(await p.textContent('dialog p'), /^0 /)
       await p.evaluate(() => (window.earn = true))
       await click('ad')
+      await p.waitForFunction(() => window.lastSave?.credits === 40)
       const calls = await p.evaluate(() => window.calls)
       assert.ok(calls.includes('ready'))
       assert.equal(calls.includes('payments'), mode === 'yandex')

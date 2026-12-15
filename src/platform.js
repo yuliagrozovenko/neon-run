@@ -79,6 +79,8 @@ export async function yandex(window, paid, pause) {
     platform.write = (state) => current.setData({ [key]: state }, true)
   }
   async function store() {
+    // Одного параметра paid недостаточно: сборщик оставляет код магазина в рекламном архиве.
+    if (import.meta.env?.MODE === 'yandex-ads') return
     const payments = await limit(sdk.getPayments({ signed: false }))
     await connectYandexStore(platform, payments, player, key, limit)
   }

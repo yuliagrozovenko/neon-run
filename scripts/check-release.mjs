@@ -34,6 +34,11 @@ for (const line of manifest.trim().split(/\r?\n/)) {
   assert.equal(/\.supportsAsync\(\s*['"`]VKWebAppShowOrderBox/.test(code), paid, name + ': VK order check')
   assert.equal(/\.send\(\s*['"`]VKWebAppShowOrderBox/.test(code), paid, name + ': VK order call')
   assert.equal(code.includes('YaGames'), name.startsWith('yandex'), name + ': YaGames')
+  for (const method of ['getPayments', 'getCatalog', 'getPurchases', 'consumePurchase'])
+    assert.equal(code.includes(method), name === 'yandex.zip', name + ': ' + method)
+  if (name.startsWith('yandex'))
+    for (const method of ['getPlayer', 'getData', 'setData', 'showRewardedVideo'])
+      assert.ok(code.includes(method), name + ': ' + method)
   assert.equal(code.includes('auth.robokassa.ru'), name === 'site.zip', name + ': Robokassa')
   if (offline) continue
   const licenses = Buffer.from(files['licenses.txt']).toString('utf8')

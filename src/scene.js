@@ -152,7 +152,15 @@ export async function scene(canvas) {
         const a = width * 0.27 * side
         ctx.shadowColor = '#1aecff'
         ctx.shadowBlur = 16
-        polygon('#189fff', a - 25, -8, a + 18, -8, a + side * 35, height * (0.45 + Math.random() * 0.2))
+        polygon(
+          '#189fff',
+          a - 25,
+          -8,
+          a + 18,
+          -8,
+          a + side * 35,
+          height * (reduced.matches ? 0.55 : 0.45 + Math.random() * 0.2)
+        )
         polygon('white', a - 13, -8, a + 13, -8, a + side * 26, height * 0.3)
       }
     ctx.restore()
@@ -337,7 +345,7 @@ export async function scene(canvas) {
         ctx.fill()
       }
     }
-    if (s.boost) {
+    if (s.boost && !reduced.matches) {
       ctx.strokeStyle = '#84ffffaa'
       ctx.lineWidth = 1.5
       for (let i = 0; i < 26; i++) {
@@ -349,9 +357,14 @@ export async function scene(canvas) {
         ctx.stroke()
       }
     }
-    if (!s.inv || Math.floor(now / 85) % 3 !== 1)
+    if (reduced.matches || !s.inv || Math.floor(now / 85) % 3 !== 1)
       drawCar(w / 2 + s.x * radius * 0.35, playerY, Math.min(radius * 0.45, w * 0.35), skin, s.boost, s.lean)
-    if (s.flash) {
+    if (reduced.matches && s.inv) {
+      // Статичная рамка сохраняет сигнал контакта без мигания машины и вспышки на весь экран.
+      ctx.strokeStyle = '#ff376eb0'
+      ctx.lineWidth = 6
+      ctx.strokeRect(0, 0, w, h)
+    } else if (s.flash) {
       ctx.fillStyle = `rgba(255,24,70,${s.flash})`
       ctx.fillRect(0, 0, w, h)
     }
