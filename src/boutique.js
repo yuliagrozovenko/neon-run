@@ -61,6 +61,7 @@ export function boutique({ sdk: p, save, actions, button, run, redraw, store }) 
     }
   }
   if (p.test) body += '<strong>Тестовый магазин</strong>'
+  if (Object.keys(p.offers || {}).length) body += '<small>Все уровни можно пройти без покупок.</small>'
   if (p.web && Object.keys(p.offers || {}).length)
     body +=
       '<label>Эл. почта для чека<input id="receipt-mail" type="email" required maxlength="254"></label><label><input id="receipt-consent" type="checkbox"> Разрешаю передать почту Робокассе для чека</label>'
@@ -92,7 +93,7 @@ export function boutique({ sdk: p, save, actions, button, run, redraw, store }) 
   const packs = ids.filter((id) => catalog[id].amount && p.offers?.[id])
   if (packs.length || p.reserve) {
     body += '<strong>Запас · ' + (p.reserve || 0) + ' ' + UNIT + '</strong>'
-    if (p.reserve >= 100) {
+    if (p.reserve >= 100 && !p.conflict && (!p.pending || p.server || p.reserveVerified)) {
       actions.transfer = () =>
         run(async () =>
           (await p.transfer()) ? 'В игре +100 ' + UNIT : 'Перевод недоступен. Проверьте синхронизацию.'
@@ -117,19 +118,29 @@ export function boutique({ sdk: p, save, actions, button, run, redraw, store }) 
     body += button('restore', 'Восстановить покупки', 'blue')
   }
   if (p.login && p.restore) body += '<small>Для покупок войдите с Яндекс ID через меню.</small>'
-  if (p.pending) body += '<small>Ждём подтверждение. Повторите проверку позже.</small>'
+  if (p.pending) {
+    if (p.orderStatus === 'credited') body += '<small>Валюта зачислена. Ждём подтверждения площадки.</small>'
+    body +=
+      '<small role="status">Проверка не завершена. Нажмите «Восстановить покупки» перед новой оплатой.</small>'
+    if (p.orderStatus)
+      body += '<small>Если статус не меняется, обратитесь в поддержку площадки. Играть можно дальше.</small>'
+  }
   if (p.conflict) body += '<small>Сеанс устарел. Перезапустите игру, чтобы получить облачную версию.</small>'
   function fill() {
     for (const node of document.querySelectorAll('[data-cost], #price')) {
       const entry = p.offers?.[node.dataset.cost || PRODUCT]
       if (!entry) continue
       node.textContent = entry.price
-      const icon = entry.getPriceCurrencyImage?.('small')
-      if (icon) {
-        const img = new Image()
-        img.alt = ''
-        img.src = icon
-        node.append(img)
+      try {
+        const icon = entry.getPriceCurrencyImage?.('small')
+        if (icon) {
+          const img = new Image()
+          img.alt = ''
+          img.src = icon
+          node.append(img)
+        }
+      } catch {
+        // Текст цены с валютой доступен и без иконки SDK.
       }
       if (p.pending || p.conflict) node.closest('button').disabled = true
     }

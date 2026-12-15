@@ -61,7 +61,7 @@ export async function host(p, bridge, params, readSave) {
         .then(() => bridge.supportsAsync('VKWebAppShowOrderBox'))
         .catch(() => false),
       1500
-    ))
+    )) === true
   const api = (method, data) => request(method, data, token)
   const data = readSave(session.profile)
   if (session.profile && !data) throw Error('Unrecognized save')
@@ -70,7 +70,11 @@ export async function host(p, bridge, params, readSave) {
     p.identity = 'site_' + Array.from(new Uint8Array(bytes), (v) => v.toString(16).padStart(2, '0')).join('')
     p.authorized = true
   } else p.identity += '_' + signed.get('vk_app_id') + (state.test ? '_test' : '')
-  if (data || web || state.test) p.remote = data
+  if (data || web || state.test) {
+    p.remote = data
+    // Собственный профиль (или отдельная тестовая среда) заменяет SDK-снимок, а не дополняет его.
+    p.progressBlocked = false
+  }
   p.server = true
   p.revision = revision
   p.write = async (profile) => {

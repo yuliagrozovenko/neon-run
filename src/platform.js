@@ -1,8 +1,24 @@
 import { connectYandexStore } from './market.js'
-import { fresh, readSave } from './campaign.js'
+import { cupSave, fresh, readSave, retainsProgress } from './campaign.js'
 import { PRODUCT } from './product.js'
 export { PRODUCT }
 const key = 'neon_run_v1'
+const cupKey = key + '_cups'
+
+function slots(modern, legacy) {
+  const active = readSave(modern)
+  return {
+    data: active ?? readSave(legacy),
+    modern: !!active,
+    blocked: modern != null && modern !== '' && !active,
+  }
+}
+
+function cloudSlots(platform, saved) {
+  platform.remote = saved.data
+  platform.modern = saved.modern
+  platform.progressBlocked = saved.blocked
+}
 function limit(promise, ms = 3500) {
   let timer
   return Promise.race([
@@ -56,6 +72,8 @@ export async function yandex(window, paid, pause) {
       platform.login = async () => {
         await sdk.auth.openAuthDialog()
         platform.remote = null
+        platform.modern = platform.progressBlocked = false
+        platform.awaitingSync = false
         platform.write = null
         platform.product = null
         platform.offers = {}
@@ -74,15 +92,15 @@ export async function yandex(window, paid, pause) {
         return platform.authorized
       }
     } else platform.login = null
-    const data = await limit(player.getData([key]))
-    platform.remote = readSave(data[key])
-    platform.write = (state) => current.setData({ [key]: state }, true)
+    const data = await limit(player.getData([key, cupKey]))
+    cloudSlots(platform, slots(data[cupKey], data[key]))
+    platform.write = (state) => current.setData({ [cupKey]: state }, true)
   }
   async function store() {
     // Одного параметра paid недостаточно: сборщик оставляет код магазина в рекламном архиве.
     if (import.meta.env?.MODE === 'yandex-ads') return
     const payments = await limit(sdk.getPayments({ signed: false }))
-    await connectYandexStore(platform, payments, player, key, limit)
+    await connectYandexStore(platform, payments, player, cupKey, limit, key)
   }
   await cloud().catch(() => {
     player = null
@@ -158,9 +176,11 @@ async function startVk(bridge, query) {
     return true
   }
   async function cloud() {
-    const { keys } = await limit(bridge.send('VKWebAppStorageGet', { keys: [key] }))
-    platform.remote = readSave(keys.find((k) => k.key === key)?.value)
-    platform.write = (state) => bridge.send('VKWebAppStorageSet', { key, value: JSON.stringify(state) })
+    const { keys } = await limit(bridge.send('VKWebAppStorageGet', { keys: [key, cupKey] }))
+    const value = (name) => keys.find((k) => k.key === name)?.value
+    cloudSlots(platform, slots(value(cupKey), value(key)))
+    platform.write = (state) =>
+      bridge.send('VKWebAppStorageSet', { key: cupKey, value: JSON.stringify(state) })
   }
   async function ads() {
     const args = { ad_format: 'reward' }
@@ -209,8 +229,12 @@ export async function connect(pause) {
 
 // Writes are serialized. While one is in flight, only retain the latest state.
 export function storage(platform) {
-  const localKey = key + ':' + platform.identity
-  let local = null
+  const suffix = ':' + platform.identity
+  const localKey = key + suffix
+  const cupLocalKey = cupKey + suffix
+  let local = null,
+    modern = false,
+    forceRemote = false
   const flag = localKey + ':reread'
   platform.reread = () => {
     try {
@@ -218,30 +242,55 @@ export function storage(platform) {
     } catch {}
   }
   try {
-    if (localStorage.getItem(flag) && platform.write) {
-      localStorage.removeItem(flag)
-      localStorage.removeItem(localKey)
-    } else local = readSave(localStorage.getItem(localKey))
+    const saved = slots(localStorage.getItem(cupLocalKey), localStorage.getItem(localKey))
+    local = saved.data
+    modern = saved.modern
+    if (saved.blocked) platform.progressBlocked = true
+    if (localStorage.getItem(flag)) {
+      // При неясном результате синхронизации не удаляем ни одну локальную копию.
+      // Перечитать профиль можно только из подтверждённого актуального слота.
+      forceRemote = !!(
+        platform.write &&
+        platform.remote &&
+        (platform.server || platform.modern) &&
+        !platform.progressBlocked &&
+        retainsProgress(platform.remote, local)
+      )
+      if (!forceRemote) platform.awaitingSync = true
+    }
   } catch {
     /* private browsing */
   }
-  let state =
-    local && (!platform.remote || local.updated >= platform.remote.updated)
-      ? local
-      : platform.remote || fresh()
+  if (platform.progressBlocked || platform.awaitingSync) platform.conflict = true
+  let state = platform.remote || local || fresh()
+  if (local && platform.remote) {
+    const remoteModern = !!platform.modern
+    const useLocal =
+      !platform.server && modern !== remoteModern ? modern : local.updated >= platform.remote.updated
+    if (useLocal) state = local
+  }
   if (platform.server && platform.remote && local && platform.revision !== local.serverRevision) local = null
   if (platform.server && platform.remote) {
     // Retain a newer offline snapshot only if its base revision still matches.
     if (!local || platform.revision !== local.serverRevision) state = structuredClone(platform.remote)
   }
+  if (forceRemote) state = structuredClone(platform.remote)
   const write = platform.write
   let inFlight = Promise.resolve()
   const cache = () => {
     try {
       localStorage.setItem(
-        localKey,
+        cupLocalKey,
         JSON.stringify(platform.server ? { ...state, serverRevision: platform.revision } : state)
       )
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (forceRemote && cache()) {
+    try {
+      localStorage.removeItem(flag)
     } catch {}
   }
   let timer,
@@ -277,6 +326,8 @@ export function storage(platform) {
   }
   function persist(immediate = false) {
     if (disposed || platform.conflict || platform.uncertain) return
+    // Маркер сохраняется при повторе ранней трассы до первой звезды в новом кубке.
+    if (cupSave(state)) state.cups = true
     state.updated = Math.max(state.updated + 1, Date.now())
     cache()
     if (!write || platform.conflict) return

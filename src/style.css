@@ -68,6 +68,14 @@ header small {
 .location b {
   font-size: clamp(15px, 2.4vh, 30px);
 }
+.location {
+  min-width: 0;
+}
+.location small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .clock {
   grid-column: 4 / -1;
   text-align: right;
@@ -398,6 +406,7 @@ h1 span {
   align-items: center;
   gap: 0.7em;
   width: max-content;
+  max-width: calc(100vw - 2 * max(var(--safe-left, 0px), var(--safe-right, 0px)) - 10px);
   margin: auto;
   padding: 4px 12px;
   color: #fff;
@@ -429,16 +438,19 @@ h1 span {
   border-left: 1px solid #ffffff50;
   padding-left: 0.7em;
   color: var(--gate);
+  white-space: nowrap;
 }
 #gate-distance {
   text-align: right;
   min-width: 3.2em;
+  white-space: nowrap;
 }
 #gate-lanes {
   position: relative;
   display: flex;
   gap: 3px;
   width: 4.4em;
+  flex-shrink: 0;
   height: 0.75em;
   margin: 1px 3px 7px;
 }

@@ -2,7 +2,7 @@ import { launchBrowser } from './browser.mjs'
 import { readFile, mkdir } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
-import { fresh } from '../src/campaign.js'
+import { fresh, LEGACY_LEVELS } from '../src/campaign.js'
 import { checkRace } from './smoke-race.mjs'
 import { checkInsets } from './smoke-insets.mjs'
 
@@ -22,8 +22,10 @@ async function open(
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(mode + ' ' + m.text().slice(0, 200))
   })
-  if (seed)
-    await page.addInitScript((s) => localStorage.setItem('neon_run_v1:browser', JSON.stringify(s)), seed)
+  if (seed) {
+    const key = seed.level > LEGACY_LEVELS ? 'neon_run_v1_cups:browser' : 'neon_run_v1:browser'
+    await page.addInitScript(([key, s]) => localStorage.setItem(key, JSON.stringify(s)), [key, seed])
+  }
   const offline = mode === 'offline'
   const zip = offline
     ? { 'index.html': await readFile('release/NeonRun.html') }
@@ -74,7 +76,7 @@ async function open(
         getPlayer:async()=>({getUniqueID:()=>localStorage.auth?'123':'guest',getName:()=>'Кира',
           isAuthorized:()=>!!localStorage.auth,
           getData:async()=>localStorage.auth?window.account||{}:{},
-          setData:async(data)=>{calls.push('save'); if(data.neon_run_v1)window.lastSave=data.neon_run_v1}}),
+          setData:async(data)=>{calls.push('save'); if(data.neon_run_v1_cups)window.lastSave=data.neon_run_v1_cups}}),
         getPayments:async()=>{calls.push('payments');return {
           getCatalog:async()=>[{id:'prism_paint',price:'75 ЯН'}],
           getPurchases:async()=>localStorage.owned?[{productID:'prism_paint'}]:[],

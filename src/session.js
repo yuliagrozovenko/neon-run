@@ -1,6 +1,6 @@
 import { boutique } from './boutique.js'
 import { connect, storage } from './platform.js'
-import { contract, win, LEVELS, CHAPTER, chapter } from './campaign.js'
+import { contract, win, LEVELS, chapter, chapterRange } from './campaign.js'
 export const $ = (id) => document.getElementById(id)
 export function label(id, value) {
   const el = $(id)
@@ -164,14 +164,18 @@ export async function session(options) {
   }
   function stages(page = chapter(api.data.level), back = menu) {
     const pages = options.chapters.length
+    const unlocked = Math.min(LEVELS, api.data.stars.length + 1)
+    const lastPage = chapter(unlocked)
+    const { first, count } = chapterRange(page)
     const handlers = {
       prev: () => stages((page + pages - 1) % pages, back),
       next: () => stages((page + 1) % pages, back),
+      unlocked: () => stages(lastPage, back),
       back,
     }
-    const levels = Array.from({ length: CHAPTER }, (_, i) => {
-      const level = page * CHAPTER + i + 1
-      if (level > api.data.stars.length + 1) return `<button disabled>${level}</button>`
+    const levels = Array.from({ length: count }, (_, i) => {
+      const level = first + i
+      if (level > unlocked) return `<button disabled>${level}</button>`
       handlers[level] = () => {
         if (level === api.data.level && !finished) {
           resume()
@@ -200,7 +204,8 @@ export async function session(options) {
     }).join('')
     show(
       options.map,
-      `<div class="pages">${button('prev', '‹')}<b>${options.chapters[page]}</b>${button('next', '›')}</div><div class="levels">${levels}</div><p>◆ Лицензии пилота · ${api.data.medals?.length || 0} / 160</p>` +
+      `<div class="pages">${button('prev', '‹')}<b>${options.chapters[page]}<small>Глава ${page + 1} / ${pages}</small></b>${button('next', '›')}</div><div class="levels">${levels}</div><p>◆ Лицензии пилота · ${api.data.medals?.length || 0} / ${LEVELS}</p>` +
+        (page !== lastPage ? button('unlocked', 'К открытой трассе № ' + unlocked) : '') +
         button('back', 'Назад'),
       handlers,
       back
@@ -347,7 +352,13 @@ export async function session(options) {
       },
       resume
     )
-    $('who').textContent = sdk.conflict ? 'Профиль обновлён на другом устройстве. Перезапустите игру.' : who
+    $('who').textContent = sdk.progressBlocked
+      ? 'Не удалось прочитать профиль кубков. Изменения не будут сохранены.'
+      : sdk.awaitingSync
+        ? 'Ожидается сверка профиля с облаком. Локальная копия сохранена.'
+        : sdk.conflict
+          ? 'Профиль обновлён на другом устройстве. Перезапустите игру.'
+          : who
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && active && !options.immediate) menu()

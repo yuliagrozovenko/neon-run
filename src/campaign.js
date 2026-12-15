@@ -1,9 +1,35 @@
 export const CHAPTER = 16
-export const LEVELS = 160
-export const chapter = (level) => Math.floor((level - 1) / CHAPTER)
+export const LEGACY_LEVELS = 160
+export const CUP_SIZE = 20
+export const LEGACY_CHAPTERS = LEGACY_LEVELS / CHAPTER
+export const LEVELS = LEGACY_LEVELS + 17 * CUP_SIZE
+export const chapter = (level) =>
+  level <= LEGACY_LEVELS
+    ? Math.floor((level - 1) / CHAPTER)
+    : LEGACY_CHAPTERS + Math.floor((level - LEGACY_LEVELS - 1) / CUP_SIZE)
+
+export function chapterRange(page) {
+  return page < LEGACY_CHAPTERS
+    ? { first: page * CHAPTER + 1, count: CHAPTER }
+    : { first: LEGACY_LEVELS + (page - LEGACY_CHAPTERS) * CUP_SIZE + 1, count: CUP_SIZE }
+}
 export function fresh() {
   return { v: 1, updated: 0, stars: [], level: 1, credits: 0, skin: 0, owned: [0], sound: true, run: null }
 }
+export function cupSave(s) {
+  return s?.cups === true || s?.level > LEGACY_LEVELS || s?.stars?.length > LEGACY_LEVELS
+}
+
+export function retainsProgress(candidate, previous) {
+  if (!previous) return true
+  if (!candidate || (cupSave(previous) && !cupSave(candidate))) return false
+  const medals = new Set(candidate.medals)
+  return (
+    previous.stars.every((stars, i) => candidate.stars[i] >= stars) &&
+    (previous.medals ?? []).every((n) => medals.has(n))
+  )
+}
+
 export function readSave(raw) {
   try {
     const s = typeof raw === 'string' ? JSON.parse(raw) : raw

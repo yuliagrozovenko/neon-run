@@ -1,7 +1,8 @@
 import { chapter } from './campaign.js'
 import skyURL from './art/city.webp'
 import carURL from './art/car.webp'
-import { corridorHalf, curve, lanes } from './game.js'
+import { corridorHalf, curve, lanes, trafficX } from './game.js'
+import { districts, districtSky, roadside } from './districts.js'
 
 const gateColors = ['#ffce55', '#62edff', '#78ff93']
 
@@ -119,7 +120,7 @@ export async function scene(canvas) {
     ctx.fillRect(-6, -100, 1.3, 96)
     ctx.restore()
   }
-  function pad(p) {
+  function pad(p, elapsed, id) {
     ctx.save()
     ctx.translate(p.x, p.y)
     ctx.scale(p.r / 100, p.r / 100)
@@ -127,9 +128,68 @@ export async function scene(canvas) {
     ctx.fillRect(-15, -12, 30, 16)
     ctx.shadowBlur = 9
     ctx.shadowColor = '#03ffff'
-    for (let y = -15; y <= 0; y += 6)
+    for (let y = -15; y <= 0; y += 6) {
+      ctx.globalAlpha =
+        elapsed == null || reduced.matches ? 1 : 0.74 + 0.26 * Math.sin(elapsed * 7 - y * 0.37 + id)
       polygon('#7effff', -14, y + 3, 0, y, 14, y + 3, 14, y + 6, 0, y + 3, -14, y + 6)
+    }
     ctx.restore()
+  }
+  function barrier(p, elapsed, id) {
+    ctx.save()
+    ctx.translate(p.x, p.y)
+    ctx.scale(p.r / 100, p.r / 100)
+    polygon('#090c1eaa', -26, 2, 26, 2, 33, 6, -33, 6)
+    ctx.fillStyle = '#211929'
+    ctx.fillRect(-21, -22, 42, 17)
+    polygon('#493f49', -24, -23, 24, -23, 22, -9, -22, -9)
+    for (let x = -17; x <= 15; x += 10) polygon('#ffd480', x - 5, -12, x, -12, x + 8, -20, x + 3, -20)
+    ctx.fillStyle = '#2c1f3a'
+    ctx.fillRect(-20, -8, 7, 9)
+    ctx.fillRect(13, -8, 7, 9)
+    ctx.fillStyle = '#ffb452'
+    ctx.globalAlpha = reduced.matches ? 0.92 : 0.76 + 0.24 * Math.sin(elapsed * 5 + id * 0.03)
+    ctx.fillRect(-18, -27, 8, 4)
+    ctx.fillRect(10, -27, 8, 4)
+    ctx.restore()
+  }
+  function van(p, accent, braking) {
+    ctx.save()
+    ctx.translate(p.x, p.y)
+    ctx.scale(p.r / 100, p.r / 100)
+    ctx.fillStyle = '#080b1b96'
+    ctx.beginPath()
+    ctx.ellipse(0, -1, 21, 4, 0, 0, Math.PI * 2)
+    ctx.fill()
+    polygon('#242a43', -18, 0, 18, 0, 20, -26, 15, -33, -15, -33, -20, -26)
+    polygon('#4e5670', -19, -25, -14, -32, 14, -32, 19, -25, 16, -24, -16, -24)
+    ctx.fillStyle = accent
+    ctx.fillRect(-16, -21, 32, 13)
+    ctx.fillStyle = '#152c40'
+    ctx.fillRect(-14, -22, 12, 8)
+    ctx.fillRect(2, -22, 12, 8)
+    ctx.fillStyle = '#ff64a5'
+    ctx.globalAlpha = braking ? 1 : 0.73
+    ctx.fillRect(-16, -8, 6, 4)
+    ctx.fillRect(10, -8, 6, 4)
+    ctx.fillStyle = '#f6e1d8'
+    ctx.fillRect(-4, -7, 8, 2)
+    ctx.restore()
+  }
+  function slipstream(z, project, x, active, elapsed) {
+    const tail = project(Math.max(0, z - 21))
+    const head = project(z - 4)
+    const glow = ctx.createLinearGradient(0, head.y, 0, tail.y + 1)
+    glow.addColorStop(0, active ? '#88fff18c' : '#76e5ff55')
+    glow.addColorStop(1, '#76e5ff03')
+    quad(head, tail, x - 0.12, x + 0.12, glow)
+    if (reduced.matches || !active) return
+    for (let i = 0; i < 3; i++) {
+      const u = (elapsed * 2.1 + i * 0.33) % 1
+      const p = project(Math.max(0, z - 5 - u * 16))
+      const v = p.x + x * p.r
+      polygon('#b5fff460', v - p.r * 0.11, p.y, v + p.r * 0.11, p.y, v, p.y + p.r * 0.035)
+    }
   }
   function corridor(gate, s, project) {
     const color = gateColors[gate.type]
@@ -170,7 +230,7 @@ export async function scene(canvas) {
     }
     ctx.restore()
   }
-  function drawCar(x, y, width, index, boost = false, lean = 0) {
+  function drawCar(x, y, width, index, boost = false, lean = 0, lamps = false) {
     ctx.save()
     ctx.translate(x, y)
     ctx.rotate(lean * 0.035)
@@ -188,6 +248,15 @@ export async function scene(canvas) {
     ctx.ellipse(0, -height * 0.064, width * 0.47, height * 0.135, 0, 0, Math.PI * 2)
     ctx.fill()
     ctx.drawImage(cars[index], -width / 2, -height, width, height)
+    if (lamps) {
+      ctx.save()
+      ctx.fillStyle = '#ff668b'
+      ctx.shadowColor = '#ff2a60'
+      ctx.shadowBlur = 7
+      for (const side of [-1, 1])
+        ctx.fillRect(side * width * 0.28 - width * 0.07, -height * 0.24, width * 0.14, 2)
+      ctx.restore()
+    }
     if (boost)
       for (const side of [-1, 1]) {
         const a = width * 0.27 * side
@@ -209,6 +278,7 @@ export async function scene(canvas) {
   let ribbon
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   return (s, skin, ready, now, aurora) => {
+    const district = districts[s.biome]
     const time = reduced.matches ? 0 : now * 0.001
     const mobile = w / h < 1
     const horizon = h * (mobile ? 0.435 : 0.424)
@@ -217,7 +287,8 @@ export async function scene(canvas) {
     const heading = curve(s, s.d + 65)
     const project = (z) => {
       const f = 11 / (11 + z)
-      const bend = (1 - f) * Math.min(z / 135, 1) * heading * radius
+      const ahead = district ? heading * 0.68 + curve(s, s.d + Math.min(z, 180)) * 0.32 : heading
+      const bend = (1 - f) * Math.min(z / 135, 1) * ahead * radius
       return {
         x: w / 2 + bend - radius * s.x * f * 0.65,
         y: horizon + (playerY - horizon) * f,
@@ -226,11 +297,13 @@ export async function scene(canvas) {
     }
     ctx.fillStyle = '#120731'
     ctx.fillRect(0, 0, w, h)
-    const sw = Math.max(w * 1.07, horizon * 2.35)
-    const sh = (sw * sky.height) / sky.width
+    const sw = Math.max(w * 1.07, horizon * (district ? 2.7 : 2.35))
     ctx.save()
-    const hue = [0, 18, 305, 15, 320, 350, 34, 296, 22, 342][chapter(s.level)]
-    ctx.drawImage(skyline(hue), (w - sw) / 2 - heading * 32, horizon - sh + 3, sw, sh)
+    const backdrop = district
+      ? districtSky(s.biome)
+      : skyline([0, 18, 305, 15, 320, 350, 34, 296, 22, 342][chapter(s.level)])
+    const sh = (sw * backdrop.height) / backdrop.width
+    ctx.drawImage(backdrop, (w - sw) / 2 - heading * 32, horizon - sh + 3, sw, sh)
     ctx.restore()
     if (aurora) {
       ribbon ??= auroraRibbon()
@@ -245,13 +318,13 @@ export async function scene(canvas) {
       ctx.restore()
     }
     const road = ctx.createLinearGradient(0, horizon, 0, h)
-    road.addColorStop(0, '#812568')
-    road.addColorStop(0.28, '#2a164d')
-    road.addColorStop(1, '#110f29')
+    road.addColorStop(0, district?.road[0] ?? '#812568')
+    road.addColorStop(0.28, district?.road[1] ?? '#2a164d')
+    road.addColorStop(1, district?.road[2] ?? '#110f29')
     const floor = ctx.createLinearGradient(0, horizon, 0, h)
-    floor.addColorStop(0, '#fe118c')
-    floor.addColorStop(0.13, '#401256')
-    floor.addColorStop(1, '#160d34')
+    floor.addColorStop(0, district?.verge[0] ?? '#fe118c')
+    floor.addColorStop(0.13, district?.verge[1] ?? '#401256')
+    floor.addColorStop(1, district?.verge[2] ?? '#160d34')
     ctx.fillStyle = floor
     ctx.fillRect(0, horizon + 1, w, h)
     const far = project(700),
@@ -264,31 +337,53 @@ export async function scene(canvas) {
       const z = j * 4 - offset
       const b = project(z)
       const k = Math.floor(s.d / 4) + j
-      if (z < 200 && k % 2 === 0) quad(a, b, -12, 12, '#9521714a')
+      if (z < 200 && k % 2 === 0) quad(a, b, -12, 12, district ? district.edge + '36' : '#9521714a')
       quad(a, b, -1.05, 1.05, road)
       if (k % 2 === 0) quad(a, b, -1, 1, '#160e290f')
       for (const side of [-1, 1]) {
-        quad(a, b, side * 1.013, side * 1.078, k % 3 === 0 ? '#ab1b80' : '#f648af')
-        quad(a, b, side * 0.977, side * 1.006, '#8efaff')
+        quad(
+          a,
+          b,
+          side * 1.013,
+          side * 1.078,
+          district ? (k % 3 === 0 ? district.frame : district.edge) : k % 3 === 0 ? '#ab1b80' : '#f648af'
+        )
+        quad(a, b, side * 0.977, side * 1.006, district?.stripe ?? '#8efaff')
         quad(a, b, side * 0.932, side * 0.97, '#134273')
         quad(a, b, side * 0.75, side * 0.84, '#5097eb0a')
         if (z < 160)
-          for (const m of [1.32, 1.91, 2.63, 3.8, 5.3]) quad(a, b, side * m, side * (m + 0.007), '#c33591b8')
+          for (const m of [1.32, 1.91, 2.63, 3.8, 5.3])
+            quad(a, b, side * m, side * (m + 0.007), district ? district.edge + 'ab' : '#c33591b8')
       }
       if (k % 3 === 0) for (const line of [-0.5, 0, 0.5]) quad(a, b, line - 0.009, line + 0.009, '#d7c9fc')
       a = b
     }
     if (a.y < h) {
       quad(a, near, -1.05, 1.05, road)
-      for (const side of [-1, 1]) quad(a, near, 0.977 * side, side * 1.006, '#8efaff')
+      for (const side of [-1, 1]) quad(a, near, 0.977 * side, side * 1.006, district?.stripe ?? '#8efaff')
     }
     for (let i = 11; i >= 0; i--) {
       const z = i * 20 + 20 - (s.d % 20),
         p = project(z)
       const id = Math.floor(s.d / 20) + i
       for (const side of [-1, 1]) {
-        if (id % 2 === 0) beam(p.x + side * p.r * 1.1, p.y, p.r, side)
-        if ((id + (side === 1 ? 1 : 0)) % 3 !== 0) palm(p.x + side * p.r * 1.32, p.y, p.r / 182, side)
+        if (district) {
+          if (id % 3 !== 0)
+            roadside(
+              ctx,
+              s.biome,
+              p.x + side * p.r * 1.19,
+              p.y,
+              p.r / 146,
+              side,
+              id,
+              s.elapsed,
+              reduced.matches
+            )
+        } else {
+          if (id % 2 === 0) beam(p.x + side * p.r * 1.1, p.y, p.r, side)
+          if ((id + (side === 1 ? 1 : 0)) % 3 !== 0) palm(p.x + side * p.r * 1.32, p.y, p.r / 182, side)
+        }
       }
     }
     for (const g of s.gates) {
@@ -350,10 +445,24 @@ export async function scene(canvas) {
       .filter((t) => !t.done && t.d - s.d < 300 && t.d > s.d - 4)
       .sort((a, b) => b.d - a.d)
     for (const t of visible) {
-      const p = project(t.d - s.d)
-      p.x += lanes[t.lane] * p.r
-      if (t.energy) pad(p)
-      else drawCar(p.x, p.y, p.r * 0.38, t.paint)
+      const z = t.d - s.d
+      const p = project(z),
+        x = trafficX(t)
+      p.x += x * p.r
+      if (t.trigger !== undefined && t.d < t.cap && z > 9 && z < 64)
+        slipstream(z, project, x, s.drafting >= 0.25 && Math.abs(x - s.x) < 0.22, s.elapsed)
+      if (t.energy) pad(p, t.kind ? s.elapsed : null, t.d)
+      else if (t.kind === 'barrier') barrier(p, s.elapsed, t.d)
+      else if (t.kind === 'van') van(p, district.stripe, t.d >= t.cap)
+      else
+        drawCar(
+          p.x,
+          p.y,
+          p.r * (t.kind === 'sport' ? 0.41 : 0.38),
+          t.paint,
+          false,
+          t.sway ? Math.cos(t.d * 0.058 + t.paint) * 0.4 : 0
+        )
     }
     if (s.weather && !reduced.matches) {
       ctx.save()
@@ -413,7 +522,15 @@ export async function scene(canvas) {
       }
     }
     if (reduced.matches || !s.inv || Math.floor(now / 85) % 3 !== 1)
-      drawCar(w / 2 + s.x * radius * 0.35, playerY, Math.min(radius * 0.45, w * 0.35), skin, s.boost, s.lean)
+      drawCar(
+        w / 2 + s.x * radius * 0.35,
+        playerY,
+        Math.min(radius * 0.45, w * 0.35),
+        skin,
+        s.boost,
+        s.lean,
+        s.braking
+      )
     if (reduced.matches && s.inv) {
       // Статичная рамка сохраняет сигнал контакта без мигания машины и вспышки на весь экран.
       ctx.strokeStyle = '#ff376eb0'

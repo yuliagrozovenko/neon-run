@@ -3,6 +3,7 @@ import { $, session, label } from './session.js'
 import { chapters, race, step } from './game.js'
 import { scene } from './scene.js'
 import { chapter, clamp } from './campaign.js'
+import { objective } from './circuits.js'
 const options = {
   title: 'Неоновый заезд',
   map: 'Выбор трассы',
@@ -16,7 +17,7 @@ const options = {
   skinLabel: 'Цвет кузова',
   skins: ['Рубин', 'Лазурь', 'Янтарь', 'Орхидея', 'Хром'],
   colors: ['#ff153e', '#4598ff', '#ffc400', '#be43ec', '#c0ebed'],
-  help: '<p>Проходите световые арки. Четыре полоски сверху показывают, где будет следующая арка. Белый указатель под ними — ваша машина.</p><p>Держитесь между световыми линиями от начала коридора до арки, чтобы получить ещё 0,5 с. Если линии погасли, обычный бонус арки всё равно доступен.</p><p>Золотая арка даёт секунду, голубая пополняет нитро, зелёная чинит кузов. Со второй арки подряд получайте ещё 10 нитро. Выполните цель по аркам и финишируйте ради лицензии и 20 кредитов.</p><p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p>',
+  help: '<p>Проходите световые арки. Четыре полоски сверху показывают, где будет следующая арка. Белый указатель под ними — ваша машина.</p><p>Держитесь между световыми линиями от начала коридора до арки, чтобы получить ещё 0,5 с. Если линии погасли, обычный бонус арки всё равно доступен.</p><p>Золотая арка даёт секунду, голубая пополняет нитро, зелёная чинит кузов. Со второй арки подряд получайте ещё 10 нитро. Выполните цель по аркам и финишируйте ради лицензии и 20 кредитов.</p><p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p><p>В кубках цель меняется. Линии — это полные коридоры, близкий обгон — проезд рядом с машиной, а метры нитро считают только разгон. Держитесь за движущейся машиной на небольшом расстоянии, чтобы пополнить нитро, но уйдите в соседнюю полосу до контакта. Зачётные этапы открывают следующую трассу только после выполнения цели.</p>',
 }
 const [app, draw] = await Promise.all([session(options), scene($('scene'))])
 let lastDraw = 0,
@@ -35,14 +36,17 @@ function load(level) {
   ready = true
   dtBank = 0
   textUntil = 0
-  $('district').textContent = chapters[chapter(level)] + ' · ' + ['Спринт', 'Разряд', 'Слалом'][state.mode]
+  $('district').textContent =
+    chapters[chapter(level)] + ' · ' + (state.mission?.title || ['Спринт', 'Разряд', 'Слалом'][state.mode])
   $('course').textContent = 'Трасса ' + String(level).padStart(2, '0')
   $('dash').hidden = true
   $('splash').hidden = false
   $('go').disabled = false
-  $('controls').textContent = matchMedia('(pointer:coarse)').matches
-    ? 'Ведите пальцем · Удерживайте нитро'
-    : '←  →  Руль     /     Пробел  Нитро'
+  $('controls').textContent = state.mission
+    ? (state.mission.final ? 'Зачёт' : 'Цель') + ': ' + objective(state).text
+    : matchMedia('(pointer:coarse)').matches
+      ? 'Ведите пальцем · Удерживайте нитро'
+      : '←  →  Руль     /     Пробел  Нитро'
   $('note').textContent = ''
   update()
 }
@@ -106,7 +110,13 @@ function emit(type, gain, linked) {
     return
   }
   const hit = type === 'hit'
-  $('note').textContent = hit ? 'Контакт' : gain > 0 ? 'Нитро +' + Math.round(gain) : 'Нитро заполнено'
+  $('note').textContent = hit
+    ? 'Контакт'
+    : type === 'pass'
+      ? 'Близкий обгон'
+      : gain > 0
+        ? 'Нитро +' + Math.round(gain)
+        : 'Нитро заполнено'
   textUntil = state.elapsed + 0.74
   app.beep(hit ? 32 : 83, 0.18, hit ? 'sawtooth' : 'sine', 0.055)
 }
@@ -116,7 +126,6 @@ function update() {
   if (gate !== shownGate) {
     shownGate = gate
     $('gate-info').style.removeProperty('--charge')
-    label('gate-count', 'Арки ' + s.cleared + '/' + s.goal)
     $('gate-info').dataset.type = gate?.type ?? 'end'
     if (gate) {
       label('gate-bonus', ['+1 с', 'Нитро', 'Ремонт'][gate.type])
@@ -125,6 +134,7 @@ function update() {
       Array.from(lanes.children).forEach((el, i) => el.classList.toggle('target', i === gate.lane))
     }
   }
+  label('gate-count', objective(s).text)
   if (gate) {
     label('gate-distance', Math.ceil(gate.d - s.d) + ' м')
     // Центры четырёх полос лежат в координатах дороги от −0,72 до 0,72.
@@ -149,7 +159,7 @@ function update() {
   }
   if (textUntil < s.elapsed) {
     const approach = gate && gate.start - s.d < 85 && gate.linked !== false
-    label('note', approach ? 'Удержите полосу · +0,5 с' : '')
+    label('note', approach ? 'Удержите полосу · +0,5 с' : s.drafting >= 0.25 ? 'Слипстрим · Нитро' : '')
   }
 }
 function frame(now) {
@@ -176,12 +186,11 @@ function frame(now) {
       beat++
     }
     update()
-    if (state.result)
-      app.finish(
-        state.result.stars,
-        state.result.text + ' · Арки ' + state.cleared + '/' + state.gates.length,
-        state.cleared >= state.goal
-      )
+    if (state.result) {
+      const contract = objective(state)
+      const summary = state.mission ? contract.text : 'Арки ' + state.cleared + '/' + state.gates.length
+      app.finish(state.result.stars, state.result.text + ' · ' + summary, contract.achieved)
+    }
   }
   if (!document.hidden && (app.active || now - lastDraw > 150)) {
     draw(state, app.skin, ready, now, app.effect)

@@ -96,6 +96,54 @@ test('signed sessions separate networks, refuse stale launches and reject stale 
   tick(43200001)
   assert.throws(() => s.api('state', {}, vk.token), { status: 401 })
 })
+test('extended server profiles reject older writes even with a current revision, but allow early replays', (t) => {
+  const { s, vk, enter } = setup(t)
+  const legacy = { ...fresh(), level: 160, stars: Array(160).fill(3), medals: [160], updated: 100 }
+  assert.equal(s.api('save', { revision: 0, profile: legacy }, vk.token).revision, 1)
+  const progress = {
+    ...legacy,
+    cups: true,
+    level: 500,
+    stars: Array(499).fill(3),
+    medals: [160, 499],
+    updated: 200,
+  }
+  assert.equal(s.api('save', { revision: 1, profile: progress }, vk.token).revision, 2)
+  const old = enter()
+  for (const profile of [
+    { ...legacy, updated: 300 },
+    { ...progress, stars: Array(499).fill(2) },
+    { ...progress, medals: [160] },
+  ]) {
+    assert.throws(() => s.api('save', { revision: old.revision, profile }, old.token), { status: 409 })
+  }
+  assert.deepEqual(enter().profile, progress)
+  const replay = { ...progress, level: 3, updated: 301 }
+  assert.equal(s.api('save', { revision: old.revision, profile: replay }, old.token).revision, 3)
+  assert.deepEqual(enter().profile, replay)
+})
+test('a valid signed profile is not blocked by a damaged unused Bridge snapshot', async (t) => {
+  const { s, vk, enter } = setup(t, { ...env, VK_MODE: 'off' })
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const body = JSON.parse(init.body)
+    const op = String(url).slice('/api/game/'.length)
+    return Response.json(s.api(op, body, init.headers.authorization?.slice(7)))
+  })
+  const stub = { supportsAsync: async () => false }
+  const query = new URLSearchParams(launch())
+  const platform = () => ({ identity: 'vk_42', progressBlocked: true, remote: fresh() })
+  const noServerSnapshot = platform()
+  await host(noServerSnapshot, stub, query, readSave)
+  assert.equal(noServerSnapshot.progressBlocked, true)
+  const progress = { ...fresh(), cups: true, level: 500, stars: Array(499).fill(3), updated: 200 }
+  s.api('save', { revision: 0, profile: progress }, vk.token)
+  const authoritative = platform()
+  await host(authoritative, stub, query, readSave)
+  assert.deepEqual(authoritative.remote, progress)
+  assert.equal(authoritative.progressBlocked, false)
+  await authoritative.write({ ...progress, level: 6, updated: 301 })
+  assert.equal(enter().profile.level, 6)
+})
 test('VK confirmation, repeat delivery, transfer and refund are idempotent', (t) => {
   const { s, vk, enter } = setup(t)
   const { item } = s.api('checkout', { sku: ids[2], price: 3 }, vk.token)
@@ -195,6 +243,328 @@ test('HTTP and Bridge wait for the signed OK callback and restore the permanent 
   const a = await post(vkNotice('fake'))
   assert.ok((await a.json()).error)
 })
+test('OK without an order capability keeps profile and old purchases without opening new orders', async (t) => {
+  const { s, ok, enter } = setup(t)
+  const { item } = s.api('checkout', { sku: EFFECT, price: 14 }, ok.token)
+  s.vkCallback(okQuote(item))
+  assert.equal(s.okCallback(okNotice(item, { amount: '14' })), true)
+  const profile = { ...fresh(), [BALANCE]: 73 }
+  s.api('save', { revision: ok.revision, profile }, ok.token)
+  let balance = profile[BALANCE]
+  const calls = []
+  const original = global.fetch
+  global.fetch = async (url, options) => {
+    const route = url.split('/').at(-1)
+    calls.push(route)
+    assert.ok(['session', 'save', 'state'].includes(route), 'Only profile operations are allowed')
+    return Response.json(s.api(route, JSON.parse(options.body), options.headers.authorization?.slice(7)))
+  }
+  t.after(() => (global.fetch = original))
+  for (const result of ['missing', 'throws', 'invalid']) {
+    const client = { identity: 'test-ok' }
+    const bridgeCalls = []
+    await host(
+      client,
+      {
+        supportsAsync: async (method) => {
+          bridgeCalls.push(['supportsAsync', method])
+          if (result === 'throws') throw Error('Bridge unavailable')
+          return result === 'invalid' ? 'false' : false
+        },
+        send: async (method) => bridgeCalls.push(['send', method]),
+      },
+      new URLSearchParams(launch('ok')),
+      readSave
+    )
+    assert.equal(client.remote[BALANCE], balance)
+    assert.equal(client.effect, true)
+    assert.deepEqual(client.offers, {})
+    const before = calls.length
+    assert.equal(await client.buy(ids[2]), false)
+    assert.equal(calls.length, before)
+    assert.equal(await client.restore(), true)
+    assert.equal(client.effect, true)
+    assert.deepEqual(client.offers, {})
+    balance++
+    await client.write({ ...profile, [BALANCE]: balance })
+    assert.deepEqual(bridgeCalls, [['supportsAsync', 'VKWebAppShowOrderBox']])
+  }
+  assert.equal(enter('ok').profile[BALANCE], 76)
+  assert.deepEqual(calls, Array(3).fill(['session', 'state', 'save']).flat())
+})
+function yandexFixture() {
+  const client = { authorized: true, write() {} },
+    data = {},
+    calls = [],
+    products = ids.map((id) => ({ id, price: '10 ЯН' })),
+    receipts = []
+  const player = {
+    getData: async () => structuredClone(data),
+    setData: async (value, flush) => {
+      assert.equal(flush, true)
+      Object.assign(data, structuredClone(value))
+    },
+  }
+  const pay = {
+    getCatalog: async () => products,
+    getPurchases: async () => structuredClone(receipts),
+    purchase: async ({ id, developerPayload }) => {
+      calls.push(id)
+      const row = { productID: id, purchaseToken: 'test-' + calls.length, developerPayload }
+      receipts.push(row)
+      return row
+    },
+    consumePurchase: async (token) => {
+      const i = receipts.findIndex((r) => r.purchaseToken === token)
+      assert.notEqual(i, -1)
+      receipts.splice(i, 1)
+    },
+  }
+  const connect = (target = client) => connectYandexStore(target, pay, player, 's', (x) => x)
+  return { client, data, calls, products, receipts, pay, player, connect }
+}
+
+test('Yandex: failed recovery cannot unlock a second order or spend an unsettled reserve', async () => {
+  const { client, data, calls, receipts, pay, connect } = yandexFixture()
+  receipts.push({ productID: EFFECT, purchaseToken: 'owned' })
+  const { consumePurchase, getPurchases } = pay
+  const offline = async () => {
+    throw Error('offline')
+  }
+  pay.consumePurchase = offline
+  await connect()
+  assert.equal(await client.buy(ids[2]), false)
+  assert.equal(client.pending, true)
+  assert.equal(data.s_reserve.balance, 100)
+  pay.getPurchases = offline
+  await assert.rejects(client.restore(), /offline/)
+  assert.equal(client.pending, true)
+  assert.equal(client.effect, true)
+  assert.equal(await client.buy(ids[2]), false)
+  assert.equal(await client.withdraw(fresh()), false)
+  assert.deepEqual(calls, [ids[2]])
+  assert.equal(data.s, undefined)
+  Object.assign(pay, { consumePurchase, getPurchases })
+  assert.equal(await client.restore(), true)
+  assert.equal(client.reserve, 100)
+  assert.deepEqual(receipts, [{ productID: EFFECT, purchaseToken: 'owned' }])
+  const profile = fresh()
+  assert.equal(await client.withdraw(profile), true)
+  assert.equal(await client.withdraw(profile), false)
+  assert.equal(profile[BALANCE], fresh()[BALANCE] + 100)
+  assert.equal(data.s_reserve.balance, 0)
+})
+
+test('Yandex: price change requires another click, concurrent clicks and known rights never open a second order', async () => {
+  const { client, calls, receipts, products, connect } = yandexFixture()
+  await connect()
+  assert.equal(client.product.price, '10 ЯН')
+  products[0].price = '20 ЯН'
+  assert.equal(await client.buy(PRODUCT), false)
+  assert.equal(client.changed, true)
+  assert.equal(client.product.price, '20 ЯН')
+  assert.deepEqual(calls, [])
+  assert.deepEqual(await Promise.all([client.buy(PRODUCT), client.buy(PRODUCT)]), [true, false])
+  assert.equal(client.premium, true)
+  assert.equal(client.product, null)
+  receipts.push({ productID: EFFECT, purchaseToken: 'another-device' })
+  await client.buy(EFFECT)
+  assert.equal(client.effect, true)
+  assert.equal(client.offers[EFFECT], undefined)
+  assert.deepEqual(calls, [PRODUCT])
+})
+
+test('Yandex: an interrupted checkout and a wrong receipt require reconciliation before a retry', async () => {
+  for (const reason of ['lost', 'mismatch']) {
+    const { client, calls, pay, connect } = yandexFixture()
+    const { purchase } = pay
+    pay.purchase = async (item) => {
+      const row = await purchase(item)
+      if (reason === 'lost') throw Error('lost')
+      return { ...row, productID: EFFECT }
+    }
+    await connect()
+    assert.equal(await client.buy(PRODUCT), false)
+    assert.equal(client.pending, true)
+    assert.equal(client.premium, false)
+    assert.equal(client.effect, false)
+    assert.equal(await client.buy(PRODUCT), false)
+    assert.equal(await client.restore(), true)
+    assert.equal(client.premium, true)
+    assert.equal(client.effect, false)
+    assert.equal(await client.buy(PRODUCT), false)
+    assert.deepEqual(calls, [PRODUCT])
+  }
+})
+
+test('Yandex: absent capability or invalid price is not a sellable offer', async () => {
+  const { client, pay, products, calls, connect } = yandexFixture()
+  pay.consumePurchase = null
+  products[0].price = '  '
+  products[1].price = 20
+  await connect()
+  assert.deepEqual(client.offers, {})
+  products[0].price = '10 ЯН'
+  pay.purchase = undefined
+  assert.equal(await client.restore(), true)
+  assert.equal(await client.buy(PRODUCT), false)
+  assert.deepEqual(client.offers, {})
+  assert.deepEqual(calls, [])
+})
+
+test('Yandex: a cancel-like error is not proof of cancellation; existing rights remain', async () => {
+  const { client, calls, receipts, pay, connect } = yandexFixture()
+  receipts.push({ productID: EFFECT, purchaseToken: 'owned' })
+  const { purchase, getPurchases } = pay
+  pay.purchase = async () => {
+    throw Error('cancel')
+  }
+  await connect()
+  assert.equal(await client.buy(PRODUCT), false)
+  assert.equal(client.pending, true)
+  pay.getPurchases = async () => [{}]
+  await assert.rejects(client.restore(), /Invalid purchases/)
+  assert.equal(client.effect, true)
+  assert.equal(client.pending, true)
+  assert.deepEqual(calls, [])
+  Object.assign(pay, { purchase, getPurchases })
+  assert.equal(await client.restore(), false)
+  assert.equal(client.pending, true)
+  assert.equal(client.premium, false)
+  assert.equal(await client.buy(PRODUCT), false)
+  assert.equal(client.effect, true)
+  assert.deepEqual(calls, [])
+})
+
+test('Yandex: empty or unrelated lists never release a lost order, even after restart', async () => {
+  const { client, data, pay, calls, receipts, connect } = yandexFixture()
+  receipts.push({ productID: EFFECT, purchaseToken: 'owned' })
+  const { purchase, getPurchases } = pay
+  pay.purchase = async (item) => {
+    await purchase(item)
+    throw Error('lost response')
+  }
+  await connect()
+  assert.equal(await client.buy(ids[2]), false)
+  const receipt = receipts.at(-1)
+  pay.getPurchases = async () => []
+  assert.equal(await client.restore(), false)
+  assert.equal(client.effect, true)
+  assert.equal(await client.buy(ids[2]), false)
+  const reopened = { authorized: true, write() {} }
+  await connect(reopened)
+  assert.equal(reopened.pending, true)
+  assert.equal(await reopened.buy(ids[2]), false)
+  pay.getPurchases = async () => [
+    { ...receipt, developerPayload: 'another-order' },
+    { ...receipt, productID: ids[3] },
+  ]
+  assert.equal(await reopened.restore(), false)
+  assert.equal(data.s_reserve, undefined)
+  assert.deepEqual(calls, [ids[2]])
+  assert.equal(data.s_order.request, receipt.developerPayload)
+  assert.match(receipt.developerPayload, /^[a-f0-9-]{36}$/)
+  pay.getPurchases = getPurchases
+  assert.equal(await reopened.restore(), true)
+  assert.equal(reopened.reserve, 100)
+  assert.equal(reopened.effect, true)
+  assert.equal(data.s_order, null)
+  assert.equal(await reopened.restore(), true)
+  assert.equal(reopened.reserve, 100)
+  assert.equal(await reopened.withdraw(fresh()), true)
+  assert.equal(await reopened.withdraw(fresh()), false)
+  assert.deepEqual(calls, [ids[2]])
+})
+
+test('Yandex: failure to save order intent must not open the checkout', async () => {
+  const { client, pay, player, calls, connect } = yandexFixture()
+  player.setData = async () => {
+    throw Error('offline')
+  }
+  await connect()
+  assert.equal(await client.buy(PRODUCT), false)
+  assert.deepEqual(calls, [])
+  assert.equal(client.premium, false)
+  assert.deepEqual(await pay.getPurchases(), [])
+})
+
+test('Yandex: a lost consume reply keeps the confirmed reserve spendable once, never auto-reorders', async () => {
+  const { client, data, pay, calls, connect } = yandexFixture()
+  const { consumePurchase } = pay
+  pay.consumePurchase = async (token) => {
+    await consumePurchase(token)
+    throw Error('lost consume response')
+  }
+  await connect()
+  assert.equal(await client.buy(ids[2]), false)
+  assert.equal(data.s_order.credit, data.s_reserve.seen[0])
+  assert.equal(data.s_order.credit.length, 64)
+  assert.equal(JSON.stringify(data).includes('test-1'), false)
+  const reopened = { authorized: true, write() {} }
+  await connect(reopened)
+  assert.equal(reopened.pending, true)
+  assert.equal(reopened.reserve, 100)
+  assert.equal(reopened.orderStatus, 'credited')
+  assert.equal(await reopened.buy(ids[2]), false)
+  const profile = fresh()
+  assert.equal(await reopened.withdraw(profile), true)
+  assert.equal(await reopened.withdraw(profile), false)
+  assert.equal(profile[BALANCE], fresh()[BALANCE] + 100)
+  assert.equal(await reopened.restore(), false)
+  assert.equal(reopened.reserve, 0)
+  assert.deepEqual(calls, [ids[2]])
+})
+
+test('Yandex: a stale wallet cannot re-credit a receipt whose grant has already been saved', async () => {
+  const { client, data, pay, connect, player } = yandexFixture()
+  pay.consumePurchase = async () => {
+    throw Error('offline')
+  }
+  await connect()
+  assert.equal(await client.buy(ids[2]), false)
+  const confirmed = structuredClone(data)
+  const { getData } = player
+  player.getData = async () => ({ ...data, s_reserve: { balance: 0, seen: [] } })
+  let consumed = 0
+  pay.consumePurchase = async () => {
+    consumed++
+  }
+  assert.equal(await client.restore(), false)
+  assert.equal(await client.withdraw(fresh()), false)
+  assert.deepEqual(data, confirmed)
+  assert.equal(consumed, 0)
+  player.getData = getData
+  assert.equal(await client.restore(), true)
+  assert.equal(consumed, 1)
+  assert.equal(client.reserve, 100)
+})
+
+test('Yandex: a campaign upgrade keeps the old reserve and writes the new progress in the same transfer', async () => {
+  const { client, pay } = yandexFixture()
+  const seen = ['a'.repeat(64)]
+  const data = { v1: { prior: true }, v1_reserve: { balance: 100, seen } }
+  const writes = []
+  const player = {
+    getData: async (keys) => {
+      assert.ok(keys.length && keys.every((k) => ['v1_reserve', 'v1_order'].includes(k)))
+      return structuredClone(data)
+    },
+    setData: async (change, flush) => {
+      writes.push({ change, flush })
+      Object.assign(data, structuredClone(change))
+    },
+  }
+  await connectYandexStore(client, pay, player, 'v2', (x) => x, 'v1')
+  assert.equal(client.reserve, 100)
+  const profile = fresh()
+  assert.equal(await client.withdraw(profile), true)
+  assert.equal(await client.withdraw(profile), false)
+  assert.equal(profile[BALANCE], fresh()[BALANCE] + 100)
+  assert.deepEqual(writes, [{ change: { v1_reserve: { balance: 0, seen }, v2: profile }, flush: true }])
+  assert.deepEqual(data.v1, { prior: true })
+  assert.equal(data.v2_reserve, undefined)
+})
+
 test('Yandex retries consumption only after a durable save and never grants one token twice', async () => {
   const p = { authorized: true, write: () => {} }
   const token = 'test-purchase'

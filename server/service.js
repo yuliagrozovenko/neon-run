@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { BALANCE, GAME, PRODUCT, catalog, ids } from '../src/product.js'
-import { readSave } from '../src/campaign.js'
+import { cupSave, readSave, retainsProgress } from '../src/campaign.js'
 
 export class Failure extends Error {
   constructor(status, code) {
@@ -212,6 +212,9 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       check(revision === row.rev, 409)
       const valid = readSave(data)
       check(valid && typeof data === 'object' && JSON.stringify(data).length < 50000)
+      const saved = readSave(row.data)
+      // Старый или отставший клиент не должен заменять расширенный профиль более коротким.
+      if (cupSave(saved)) check(retainsProgress(valid, saved), 409)
       if (withdraw) {
         check(Number.isSafeInteger(valid[BALANCE] + 100))
         valid[BALANCE] += 100

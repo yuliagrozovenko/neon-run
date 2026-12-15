@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { fresh } from '../src/campaign.js'
-import { race } from '../src/game.js'
+import { fresh, LEGACY_LEVELS, LEVELS } from '../src/campaign.js'
+import { lanes, race } from '../src/game.js'
 
 async function checkLayout(p, level, start = false) {
   const viewports = start
@@ -61,12 +61,14 @@ async function checkLayout(p, level, start = false) {
   }
 }
 
-async function sceneHash(p) {
-  return p.evaluate(async () => {
+async function sceneHash(p, skyOnly = false) {
+  return p.evaluate(async (skyOnly) => {
     const c = document.getElementById('scene')
-    const pixels = c.getContext('2d').getImageData(0, 0, c.width, c.height)
+    const pixels = c
+      .getContext('2d')
+      .getImageData(0, 0, c.width, skyOnly ? Math.floor(c.height * 0.42) : c.height)
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixels.data)))
-  })
+  }, skyOnly)
 }
 
 async function checkMotion(p, effect) {
@@ -109,6 +111,99 @@ async function checkCorridor(open) {
   assert.equal(await charge(), '')
   await checkMotion(p, 'кольцо коридора')
   await p.close()
+}
+
+async function checkCupProgress(open) {
+  const legacy = {
+    ...fresh(),
+    level: LEGACY_LEVELS,
+    stars: Array(LEGACY_LEVELS).fill(3),
+    medals: [160],
+    credits: 237,
+    sound: false,
+  }
+  const p = await open('web', { seed: legacy, clock: true, viewport: { width: 360, height: 640 } })
+  await p.click('#menu')
+  await p.click('[data-act=map]')
+  await p.click('[data-act=unlocked]')
+  assert.equal(await p.locator('.levels > button').count(), 20)
+  assert.equal(await p.locator('.levels > button:enabled').count(), 1)
+  assert.match(await p.locator('.pages').innerText(), /Контейнерный порт/)
+  await p.click('[data-act="161"]')
+  assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.getItem('neon_run_v1:browser'))), legacy)
+  const modern = await p.evaluate(() => JSON.parse(localStorage.getItem('neon_run_v1_cups:browser')))
+  assert.equal(modern.level, 161)
+  assert.deepEqual(modern.medals, legacy.medals)
+  assert.equal(modern.credits, 237)
+  assert.match(await p.locator('#controls').innerText(), /Цель: Близкие обгоны/)
+  await p.reload()
+  await p.waitForSelector('#go:enabled')
+  assert.match(await p.locator('#course').innerText(), /161/)
+  await checkLayout(p, 161, true)
+  await p.setViewportSize({ width: 360, height: 640 })
+  await p.emulateMedia({ reducedMotion: 'no-preference' })
+  await p.tap('#go')
+  await p.evaluate(
+    ({ sections, length, lanes }) => {
+      const gatePos = document.getElementById('gate-lanes'),
+        remaining = document.getElementById('meters'),
+        dialog = document.getElementById('modal')
+      let active = ''
+      const press = (code, down) =>
+        window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }))
+      const follow = () => {
+        if (dialog.open) {
+          if (active) press(active, false)
+          return
+        }
+        const d = length - parseInt(remaining.textContent, 10)
+        const section = sections.find((part) => d < part.d + 34)
+        const position = (parseFloat(gatePos.style.getPropertyValue('--driver')) - 50) * (0.96 / 50)
+        const delta = section ? lanes[section.lane] - position : 0
+        const key = delta > 0.07 ? 'ArrowRight' : delta < -0.07 ? 'ArrowLeft' : ''
+        if (key !== active) {
+          if (active) press(active, false)
+          if (key) press(key, true)
+          active = key
+        }
+        requestAnimationFrame(follow)
+      }
+      requestAnimationFrame(follow)
+    },
+    { ...race(161), lanes }
+  )
+  for (let frame = 0; frame < 640; frame++) {
+    await p.clock.fastForward(87)
+    if (frame === 45) await p.screenshot({ path: 'release/screens/cup-harbor.png' })
+    if (frame % 25 === 0 && (await p.locator('#modal').evaluate((d) => d.open))) break
+  }
+  assert.match(await p.locator('#modal').innerText(), /Финиш/)
+  assert.match(await p.locator('#modal').innerText(), /Задание выполнено/)
+  await p.click('[data-act=next]')
+  assert.match(await p.locator('#course').innerText(), /162/)
+  await p.close()
+}
+
+async function checkCupDistricts(open) {
+  const checks = new Set()
+  for (const level of [161, 181, 201, 221, 241, 261, LEVELS]) {
+    const s = race(level)
+    const p = await open('web', {
+      seed: { ...fresh(), level, sound: false, stars: Array(level - 1).fill(3) },
+      clock: true,
+      viewport: { width: 360, height: 640 },
+    })
+    await p.tap('#go')
+    for (let i = 0; i < 53; i++) await p.clock.fastForward(82)
+    await p.screenshot({ path: `release/screens/cup-${s.biome}-${level}.png` })
+    if (level !== LEVELS) checks.add(String(await sceneHash(p, true)))
+    if (level === LEVELS) {
+      await checkLayout(p, level)
+      await checkMotion(p, false)
+    }
+    await p.close()
+  }
+  assert.equal(checks.size, 6, 'Не различаются сцены новых трасс')
 }
 
 export async function checkRace(open) {
@@ -159,5 +254,8 @@ export async function checkRace(open) {
     }
     await p.close()
   }
+  await checkCupProgress(open)
+  await checkCupDistricts(open)
   console.log('Start screen, race HUD, gate cues, corridor bonus and reduced motion OK')
+  console.log('Classic → cups save migration, full 161 lap with license, six cup districts and track 500 OK')
 }
