@@ -1,3 +1,4 @@
+import { connectYandexStore } from './market.js'
 import { fresh, readSave } from './campaign.js'
 import { PRODUCT } from './product.js'
 export { PRODUCT }
@@ -44,8 +45,10 @@ export async function yandex(window, paid, pause) {
         })
       })
   }
+  let player
   async function cloud() {
-    const player = await limit(sdk.getPlayer())
+    const current = await limit(sdk.getPlayer())
+    player = current
     platform.identity = 'ya_' + (player.getUniqueID?.() || 'guest')
     platform.authorized = player.isAuthorized?.() === true
     if (platform.authorized) platform.name = player.getName?.() || ''
@@ -55,31 +58,36 @@ export async function yandex(window, paid, pause) {
         platform.remote = null
         platform.write = null
         platform.product = null
+        platform.offers = {}
+        platform.premium = platform.golden = platform.effect = false
+        platform.reserve = 0
+        platform.withdraw = platform.restore = platform.buy = null
+        platform.conflict = platform.pending = false
+        player = null
         platform.premium = false
-        await Promise.allSettled([cloud(), ...(paid ? [store()] : [])])
+        await cloud().catch(() => {
+          player = null
+          platform.authorized = false
+          platform.identity += '_offline'
+        })
+        if (paid) await store().catch(() => {})
         return platform.authorized
       }
     } else platform.login = null
     const data = await limit(player.getData([key]))
     platform.remote = readSave(data[key])
-    platform.write = (state) => player.setData({ [key]: state }, true)
+    platform.write = (state) => current.setData({ [key]: state }, true)
   }
   async function store() {
     const payments = await limit(sdk.getPayments({ signed: false }))
-    const purchases = await limit(payments.getPurchases())
-    platform.premium = purchases.some((p) => p.productID === PRODUCT)
-    if (platform.premium) return
-    const catalog = await limit(payments.getCatalog())
-    platform.product = catalog.find((p) => p.id === PRODUCT) || null
-    if (platform.product)
-      platform.buy = async () => {
-        const result = await payments.purchase({ id: PRODUCT })
-        if (result?.productID !== PRODUCT) return false
-        platform.premium = true
-        return true
-      }
+    await connectYandexStore(platform, payments, player, key, limit)
   }
-  await Promise.allSettled([cloud(), ...(paid ? [store()] : [])])
+  await cloud().catch(() => {
+    player = null
+    platform.authorized = false
+    platform.identity += '_offline'
+  })
+  if (paid) await store().catch(() => {})
   return platform
 }
 
@@ -87,13 +95,14 @@ export async function vk(bridge, query, pause) {
   const platform = basic()
   await limit(bridge.send('VKWebAppInit'))
   let launch = {}
-  if (!query.get('vk_user_id')) {
+  if (!query.get('vk_user_id') || (!query.get('sign') && import.meta.env?.MODE === 'vk-paid')) {
     try {
       launch = await limit(bridge.send('VKWebAppGetLaunchParams'), 1500)
     } catch {
       /* older clients */
     }
   }
+  if (launch.sign && !query.get('sign')) query = new URLSearchParams(launch)
   const client = query.get('vk_client') || launch.vk_client || 'vk'
   const uid = String(query.get('vk_user_id') || launch.vk_user_id || '')
   const ok =
@@ -111,6 +120,12 @@ export async function vk(bridge, query, pause) {
     return true
   }
   bridge.subscribe(({ detail }) => {
+    if (detail.type === 'VKWebAppUpdateConfig' && detail.data?.insets)
+      for (const k of ['top', 'right', 'bottom', 'left']) {
+        const n = detail.data.insets[k]
+        if (Number.isFinite(n) && n >= 0 && n <= 160)
+          document.documentElement.style.setProperty('--inset-' + k, n + 'px')
+      }
     if (detail.type === 'VKWebAppViewHide') pause('sdk', true)
     if (detail.type === 'VKWebAppViewRestore') pause('sdk', false)
   })
@@ -124,21 +139,37 @@ export async function vk(bridge, query, pause) {
     if (!(await limit(bridge.send('VKWebAppCheckNativeAds', args)))?.result) return
     platform.ad = async () => (await bridge.send('VKWebAppShowNativeAds', args))?.result === true
   }
-  const tasks = [cloud(), ads()]
-  if (!ok && import.meta.env?.MODE === 'vk-paid') {
-    const { connectOrders } = await import('./vk-store.js')
-    tasks.push(limit(connectOrders(platform, bridge, query, PRODUCT), 5000))
+  await Promise.allSettled([cloud(), ads()])
+  if (import.meta.env?.MODE === 'vk-paid' && query.has('sign')) {
+    const { host } = await import('./host.js')
+    // A failed signed session must not overwrite the platform or another environment.
+    platform.write = null
+    try {
+      await host(platform, bridge, query, readSave)
+    } catch {
+      platform.identity += '_offline'
+      platform.remote = null
+    }
   }
-  await Promise.allSettled(tasks)
   return platform
 }
 
 export async function connect(pause) {
+  if (import.meta.env.MODE === 'site' && window.top === window.self) {
+    const p = basic()
+    const { host } = await import('./host.js')
+    try {
+      await host(p, null, null, readSave)
+    } catch {
+      p.service = 'Сайт · нет связи'
+    }
+    return p
+  }
   try {
-    if (['yandex', 'yandex-ads'].includes(import.meta.env.MODE)) {
+    if (import.meta.env.MODE === 'yandex' || import.meta.env.MODE === 'yandex-ads') {
       return await yandex(window, import.meta.env.MODE === 'yandex', pause)
     }
-    if (['vk', 'vk-paid'].includes(import.meta.env.MODE)) {
+    if (import.meta.env.MODE === 'vk' || import.meta.env.MODE === 'vk-paid') {
       const { default: bridge } = await import('@vkontakte/vk-bridge')
       return await vk(bridge, new URLSearchParams(location.search), pause)
     }
@@ -152,29 +183,54 @@ export async function connect(pause) {
 export function storage(platform) {
   const localKey = key + ':' + platform.identity
   let local = null
+  const flag = localKey + ':reread'
+  platform.reread = () => {
+    try {
+      localStorage.setItem(flag, '1')
+    } catch {}
+  }
   try {
-    local = readSave(localStorage.getItem(localKey))
+    if (localStorage.getItem(flag) && platform.write) {
+      localStorage.removeItem(flag)
+      localStorage.removeItem(localKey)
+    } else local = readSave(localStorage.getItem(localKey))
   } catch {
     /* private browsing */
   }
-  const state =
+  let state =
     local && (!platform.remote || local.updated >= platform.remote.updated)
       ? local
       : platform.remote || fresh()
+  if (platform.server && platform.remote && local && platform.revision !== local.serverRevision) local = null
+  if (platform.server && platform.remote) {
+    // Retain a newer offline snapshot only if its base revision still matches.
+    if (!local || platform.revision !== local.serverRevision) state = structuredClone(platform.remote)
+  }
   const write = platform.write
+  let inFlight = Promise.resolve()
+  const cache = () => {
+    try {
+      localStorage.setItem(
+        localKey,
+        JSON.stringify(platform.server ? { ...state, serverRevision: platform.revision } : state)
+      )
+    } catch {}
+  }
   let timer,
     pending,
     writing = false,
     retries = 0,
     disposed = false
   async function flush() {
-    if (disposed || writing || !pending) return
+    if (disposed || writing || !pending || platform.conflict || platform.uncertain) return
     writing = true
     clearTimeout(timer)
     const next = pending
     pending = null
     try {
-      await write(next)
+      inFlight = Promise.resolve(write(next))
+      await inFlight
+      if (platform.server && !disposed) cache()
       retries = 0
     } catch {
       // A newer snapshot supersedes this one. Stop retrying an offline service after two retries.
@@ -192,18 +248,24 @@ export function storage(platform) {
     timer = setTimeout(flush, 1700 * 2 ** retries)
   }
   function persist(immediate = false) {
-    if (disposed) return
+    if (disposed || platform.conflict || platform.uncertain) return
     state.updated = Math.max(state.updated + 1, Date.now())
-    try {
-      localStorage.setItem(localKey, JSON.stringify(state))
-    } catch {
-      /* remote may work */
-    }
-    if (!write) return
+    cache()
+    if (!write || platform.conflict) return
     pending = structuredClone(state)
     retries = 0
     if (immediate) flush()
     else schedule()
+  }
+  if (platform.withdraw) {
+    platform.transfer = async () => {
+      await inFlight.catch(() => {})
+      if (pending) await flush()
+      if (disposed || pending || writing || platform.conflict) return false
+      const ok = await platform.withdraw(state)
+      if (ok) cache()
+      return ok
+    }
   }
   window.addEventListener('pagehide', flush)
   const visibility = () => {

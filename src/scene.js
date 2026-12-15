@@ -3,6 +3,29 @@ import skyURL from './art/city.webp'
 import carURL from './art/car.webp'
 import { curve, lanes } from './game.js'
 
+// Свет затухает вдоль плавного нижнего края, а не обрывается на границах столбцов.
+// Текстура строится один раз при включении эффекта, независимо от размеров окна.
+function auroraRibbon() {
+  const ribbon = document.createElement('canvas')
+  ribbon.width = 960
+  ribbon.height = 192
+  const p = ribbon.getContext('2d')
+  for (let x = 0; x < ribbon.width; x++) {
+    const u = (x / ribbon.width) * 1.25 - 0.125
+    const base = (0.54 + 0.19 * Math.sin(u * 7) + 0.11 * Math.sin(u * 13)) * ribbon.height
+    const light = p.createLinearGradient(0, 0, 0, base)
+    light.addColorStop(0, '#9c56ff00')
+    light.addColorStop(0.52, '#6488ff40')
+    light.addColorStop(0.78, '#22d8ec74')
+    light.addColorStop(0.91, '#7affd9ab')
+    light.addColorStop(1, '#47f4e300')
+    p.globalAlpha = 0.58 + 0.26 * Math.cos(u * 30) + 0.12 * Math.cos(u * 135)
+    p.fillStyle = light
+    p.fillRect(x, 0, 1, ribbon.height)
+  }
+  return ribbon
+}
+
 export async function scene(canvas) {
   const ctx = canvas.getContext('2d', { alpha: false })
   const sky = new Image(),
@@ -134,7 +157,10 @@ export async function scene(canvas) {
       }
     ctx.restore()
   }
-  return (s, skin, ready, now) => {
+  let ribbon
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  return (s, skin, ready, now, aurora) => {
+    const time = reduced.matches ? 0 : now * 0.001
     const mobile = w / h < 1
     const horizon = h * (mobile ? 0.435 : 0.424)
     const playerY = h * (ready ? (mobile ? 0.74 : 0.816) : mobile ? 0.767 : 0.84)
@@ -157,6 +183,18 @@ export async function scene(canvas) {
     const hue = [0, 18, 305, 15, 320, 350, 34, 296, 22, 342][chapter(s.level)]
     ctx.drawImage(skyline(hue), (w - sw) / 2 - heading * 32, horizon - sh + 3, sw, sh)
     ctx.restore()
+    if (aurora) {
+      ribbon ??= auroraRibbon()
+      ctx.save()
+      ctx.globalCompositeOperation = 'screen'
+      const drift = 0.125 + Math.sin(time * 0.42) * 0.1
+      ctx.drawImage(ribbon, -drift * w, 0, w * 1.25, horizon * (1 + 0.08 * Math.sin(time * 0.71)))
+      ctx.globalAlpha = 0.4
+      ctx.translate(w, 0)
+      ctx.scale(-1, 1)
+      ctx.drawImage(ribbon, (drift - 0.25) * w, 0, w * 1.25, horizon * (0.72 + 0.1 * Math.sin(time)))
+      ctx.restore()
+    }
     const road = ctx.createLinearGradient(0, horizon, 0, h)
     road.addColorStop(0, '#812568')
     road.addColorStop(0.28, '#2a164d')
@@ -204,6 +242,37 @@ export async function scene(canvas) {
         if ((id + (side === 1 ? 1 : 0)) % 3 !== 0) palm(p.x + side * p.r * 1.32, p.y, p.r / 182, side)
       }
     }
+    for (const g of s.gates) {
+      const z = g.d - s.d
+      if (g.done || z > 270) continue
+      const p = project(z)
+      const width = 0.53 * p.r
+      const x = p.x + lanes[g.lane] * p.r
+      ctx.save()
+      ctx.translate(x, p.y)
+      ctx.scale(width / 100, width / 100)
+      const tone = ['#ffce55', '#62edff', '#78ff93'][g.type]
+      ctx.strokeStyle = tone
+      ctx.fillStyle = tone
+      ctx.lineWidth = 4.3
+      ctx.beginPath()
+      ctx.moveTo(-50, 0)
+      ctx.lineTo(-50, -66)
+      ctx.lineTo(-35, -84)
+      ctx.lineTo(35, -84)
+      ctx.lineTo(50, -66)
+      ctx.lineTo(50, 0)
+      ctx.stroke()
+      ctx.fillStyle = '#14133a'
+      ctx.fillRect(-32, -96, 64, 27)
+      ctx.fillStyle = tone
+      ctx.font = 'bold 21px Body'
+      ctx.textAlign = 'center'
+      ctx.fillText(['+1 с', 'N₂O', '✚'][g.type], 0, -75)
+      ctx.globalAlpha = 0.5 + 0.24 * Math.cos(time * 7)
+      ctx.fillRect(-48, -4.8, 96, 4.8)
+      ctx.restore()
+    }
     const remaining = s.length - s.d
     if (remaining < 220) {
       const p = project(remaining)
@@ -235,6 +304,38 @@ export async function scene(canvas) {
       p.x += lanes[t.lane] * p.r
       if (t.energy) pad(p)
       else drawCar(p.x, p.y, p.r * 0.38, t.paint)
+    }
+    if (s.weather && !reduced.matches) {
+      ctx.save()
+      ctx.strokeStyle = s.weather === 1 ? '#83edff50' : '#ffc4e06b'
+      ctx.lineWidth = s.weather === 1 ? 1.1 : 2.5
+      ctx.beginPath()
+      for (let i = 0; i < 78; i++) {
+        const x = (i * 71.63 + time * 19) % w
+        const y = (i * 111.3 + time * (s.weather === 1 ? 470 : 64) + s.d * 1.1) % h
+        ctx.moveTo(x, y)
+        ctx.lineTo(x + (s.weather === 1 ? -6 : 1), y + (s.weather === 1 ? 18 : 2))
+      }
+      ctx.stroke()
+      ctx.restore()
+    }
+    if (aurora || s.trail > 0) {
+      const cx = w / 2 + s.x * radius * 0.35
+      const size = Math.min(radius * 0.45, w * 0.35)
+      for (const side of [-1, 1]) {
+        const x = cx + side * size * 0.32
+        const grad = ctx.createLinearGradient(0, playerY - 6, 0, h)
+        grad.addColorStop(0, aurora ? '#81ffef' : '#ffce46')
+        grad.addColorStop(0.56, aurora ? '#bf63fd90' : '#ffa93356')
+        grad.addColorStop(1, '#8100ff00')
+        ctx.fillStyle = grad
+        ctx.beginPath()
+        ctx.moveTo(x - size * 0.055, playerY - 6)
+        ctx.lineTo(x + size * 0.055, playerY - 6)
+        ctx.lineTo(x + side * size * 0.3 - size * s.lean * 0.32 + size * 0.1, h)
+        ctx.lineTo(x + side * size * 0.3 - size * s.lean * 0.32 - size * 0.1, h)
+        ctx.fill()
+      }
     }
     if (s.boost) {
       ctx.strokeStyle = '#84ffffaa'

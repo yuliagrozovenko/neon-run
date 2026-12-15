@@ -24,6 +24,10 @@ export function readSave(raw) {
       !s.owned.includes(0) ||
       !s.owned.every((n) => [0, 1, 2, 3].includes(n)) ||
       ![0, 1, 2, 3, 4].includes(s.skin) ||
+      (s.medals !== undefined &&
+        (!Array.isArray(s.medals) ||
+          s.medals.length > LEVELS ||
+          !s.medals.every((v) => Number.isInteger(v) && v > 0 && v <= s.stars.length))) ||
       typeof s.sound !== 'boolean'
     )
       return null
@@ -54,3 +58,10 @@ export function random(seed) {
 }
 
 export const clamp = (n, min, max) => Math.max(min, Math.min(max, n))
+
+export function contract(s, success) {
+  if (!success || !s.stars[s.level - 1] || s.medals?.includes(s.level)) return 0
+  ;(s.medals ??= []).push(s.level)
+  s.credits += 20
+  return 20
+}

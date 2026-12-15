@@ -66,3 +66,23 @@ test('nitro events report only the energy actually stored', () => {
   assert.deepEqual(events, [['charge', 5]])
   assert.equal(s.energy, 100)
 })
+
+test('gates count once, award distinct bonuses and do not require a purchase', () => {
+  const s = race(12)
+  s.traffic = []
+  s.health = 2
+  s.x = lanes[1]
+  const time = s.limit
+  s.gates = [0, 1, 2].map((type) => ({ type, d: 0, lane: 1 }))
+  step(s, {}, 1 / 90)
+  step(s, {}, 1 / 90)
+  assert.equal(s.cleared, 3)
+  assert.equal(s.health, 3)
+  assert.equal(s.energy, 100)
+  assert.equal(s.limit, time + 1)
+  for (let level = 1; level <= 160; level++) {
+    const r = race(level)
+    assert.ok(r.gates.length > r.goal)
+    assert.ok(r.gates.every((g, i) => g.d < r.length && (!i || g.d - r.gates[i - 1].d > 160)))
+  }
+})

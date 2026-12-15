@@ -30,8 +30,25 @@ export function race(level) {
   }
   for (let d = 100; d < length - 20; d += 95 + rand() * 48)
     traffic.push({ d, lane: Math.floor(rand() * 4), v: 0, energy: true })
+  // Gates use a separate seed. Existing traffic patterns remain stable.
+  const path = random(35111 + level)
+  const segments = 3 + Math.floor(rank * 3)
+  const mode = level < 4 ? 0 : (level + Math.floor(level / 16)) % 3
+  const gates = Array.from({ length: segments }, (_, i) => ({
+    d: Math.round((length * (i + 1)) / (segments + 1)),
+    lane: level <= 2 ? (i % 2) + 1 : Math.floor(path() * 4),
+    type: mode === 2 ? i % 3 : mode,
+    done: false,
+  }))
   return {
     level,
+    mode,
+    gates,
+    cleared: 0,
+    goal: level < 6 ? 1 : level < 90 ? 2 : 3,
+    weather: level < 3 ? 0 : Math.floor(path() * 3),
+    streak: 0,
+    trail: 0,
     length,
     max,
     limit,
@@ -72,6 +89,23 @@ export function step(s, input, dt, emit = () => {}) {
   if (Math.abs(s.x) > 0.88) s.v = Math.min(s.v, s.max * 0.72)
   s.d += s.v * dt
   s.progress = Math.min(1, s.d / s.length)
+  s.trail = Math.max(0, s.trail - dt)
+  for (const gate of s.gates) {
+    if (gate.done || s.d < gate.d) continue
+    gate.done = true
+    if (Math.abs(s.x - lanes[gate.lane]) > 0.28) {
+      s.streak = 0
+      continue
+    }
+    s.streak++
+    s.cleared++
+    s.trail = 0.6
+    if (gate.type === 0) s.limit += 1
+    else if (gate.type === 1) s.energy = Math.min(100, s.energy + 26)
+    else s.health = Math.min(4, s.health + 1)
+    if (s.streak >= 2) s.energy = Math.min(100, s.energy + 10)
+    emit('gate', gate.type)
+  }
   for (const t of s.traffic) {
     if (t.done) continue
     t.d += t.v * dt

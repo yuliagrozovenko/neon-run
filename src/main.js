@@ -16,7 +16,7 @@ const options = {
   skinLabel: 'Цвет кузова',
   skins: ['Рубин', 'Лазурь', 'Янтарь', 'Орхидея', 'Хром'],
   colors: ['#ff153e', '#4598ff', '#ffc400', '#be43ec', '#c0ebed'],
-  help: '<p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p>',
+  help: '<p>Проходите световые арки. Золотая даёт секунду, голубая пополняет нитро, зелёная чинит кузов. Со второй арки подряд получайте ещё 10 нитро. Выполните цель по аркам и финишируйте ради лицензии и 20 кредитов.</p><p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p>',
 }
 const [app, draw] = await Promise.all([session(options), scene($('scene'))])
 let lastDraw = 0,
@@ -34,7 +34,7 @@ function load(level) {
   ready = true
   dtBank = 0
   textUntil = 0
-  $('district').textContent = chapters[chapter(level)]
+  $('district').textContent = chapters[chapter(level)] + ' · ' + ['Спринт', 'Разряд', 'Слалом'][state.mode]
   $('course').textContent = 'Трасса ' + String(level).padStart(2, '0')
   $('dash').hidden = true
   $('splash').hidden = false
@@ -93,6 +93,14 @@ canvas.onpointermove = (e) => {
 }
 canvas.onlostpointercapture = () => (drag = null)
 function emit(type, gain) {
+  if (type === 'gate') {
+    $('note').textContent =
+      ['Время +1 с', 'Нитро', 'Ремонт'][gain] + (state.streak > 1 ? ' · Серия ×' + state.streak : '')
+    textUntil = state.elapsed + 0.86
+    app.beep(76, 0.12, 'triangle')
+    app.beep(83, 0.22, 'sine', 0.05, 0.08)
+    return
+  }
   const hit = type === 'hit'
   $('note').textContent = hit ? 'Контакт' : gain > 0 ? 'Нитро +' + Math.round(gain) : 'Нитро заполнено'
   textUntil = state.elapsed + 0.74
@@ -100,6 +108,15 @@ function emit(type, gain) {
 }
 function update() {
   const s = state
+  const gate = s.gates.find((g) => !g.done)
+  label(
+    'gate-info',
+    '◆ Арки ' +
+      s.cleared +
+      '/' +
+      s.goal +
+      (gate ? '  ·  ' + Math.ceil(gate.d - s.d) + ' м  ' + ['◀◀', '◀', '▶', '▶▶'][gate.lane] : '')
+  )
   label('speed', Math.round(s.v * 3.6))
   label('meters', Math.ceil(Math.max(0, s.length - s.d)) + ' м')
   label('timer', Math.max(0, s.limit - s.elapsed).toFixed(1) + ' с')
@@ -139,10 +156,15 @@ function frame(now) {
       beat++
     }
     update()
-    if (state.result) app.finish(state.result.stars, state.result.text)
+    if (state.result)
+      app.finish(
+        state.result.stars,
+        state.result.text + ' · Арки ' + state.cleared + '/' + state.gates.length,
+        state.cleared >= state.goal
+      )
   }
   if (!document.hidden && (app.active || now - lastDraw > 150)) {
-    draw(state, app.skin, ready, now)
+    draw(state, app.skin, ready, now, app.effect)
     lastDraw = now
   }
   requestAnimationFrame(frame)

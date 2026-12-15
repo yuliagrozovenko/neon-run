@@ -15,10 +15,10 @@ const licenses = await Promise.all(
   )
 )
 await mkdir('release', { recursive: true })
-for (const mode of ['production', 'yandex', 'yandex-ads', 'vk', 'offline']) {
+for (const mode of ['production', 'yandex', 'yandex-ads', 'vk', 'vk-paid', 'site', 'offline']) {
   const dir = 'dist/' + (mode === 'production' ? 'web' : mode)
   await build({ mode, build: { outDir: dir, emptyOutDir: true }, logLevel: 'warn' })
-  const notice = licenses.slice(0, mode === 'vk' ? licenses.length : licenses.length - 2).join('\n\n')
+  const notice = licenses.slice(0, mode.startsWith('vk') ? licenses.length : licenses.length - 2).join('\n\n')
   if (mode === 'offline') {
     const html = await readFile(dir + '/index.html', 'utf8')
     await record('NeonRun.html', Buffer.from(html + '\n<!--\n' + notice.replaceAll('--', '- -') + '\n-->'))

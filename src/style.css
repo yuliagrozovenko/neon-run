@@ -299,3 +299,32 @@ h1 span {
     height: 44px;
   }
 }
+
+.badge-win {
+  background: var(--accent);
+  color: var(--on);
+  border-radius: var(--radius);
+  padding: 0.5em;
+}
+header {
+  padding-top: max(var(--inset-top, 0px), env(safe-area-inset-top), 12px);
+}
+
+#gate-info {
+  position: absolute;
+  top: max(13vh, 70px);
+  left: 50%;
+  transform: translateX(-50%) skewX(-5deg);
+  padding: 5px 12px;
+  color: #ffeab3;
+  white-space: pre;
+  background: #100932b0;
+  border-left: 3px solid #ffc750;
+  font-size: clamp(12px, 1.9vh, 18px);
+}
+@media (max-height: 500px) {
+  #gate-info {
+    top: 54px;
+    padding: 2px 6px;
+  }
+}

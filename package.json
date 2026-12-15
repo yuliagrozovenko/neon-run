@@ -1,6 +1,6 @@
 {
   "name": "neon-run",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Неоновый заезд",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 3001",
@@ -8,13 +8,15 @@
     "build": "vite build",
     "package": "node scripts/package.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "verify": "npm run check && npm test && npm run package && npm run check:release && npm run smoke && npm run build:vk-paid",
+    "verify": "npm run check && npm test && npm run package && npm run check:release && npm run smoke && npm run smoke:shop",
     "orders": "node --env-file-if-exists=.env.orders server/index.js",
     "build:vk-paid": "vite build --mode vk-paid --outDir dist/vk-paid",
     "check": "prettier --check src server test scripts vite.config.js package.json",
     "test:game": "node --test test/campaign.test.js test/levels.test.js",
-    "test:platform": "node --test test/orders.test.js test/platform.test.js",
-    "check:release": "node scripts/check-release.mjs"
+    "test:platform": "node --test test/orders.test.js test/platform.test.js test/commerce.test.js",
+    "check:release": "node scripts/check-release.mjs",
+    "build:site": "vite build --mode site --outDir dist/site",
+    "smoke:shop": "node scripts/smoke-shop.mjs"
   },
   "type": "module",
   "private": true,
