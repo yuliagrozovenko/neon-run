@@ -1,0 +1,90 @@
+#modal[open]:has(.shift) {
+  display: flex;
+  flex-direction: column;
+  padding: clamp(8px, 2.5vh, 18px);
+}
+#modal:has(.shift) h2 {
+  margin: 2px 0 10px;
+  font-size: clamp(19px, 5vw, 30px);
+}
+.shift {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.shift-body {
+  overflow: auto;
+  padding: 3px;
+}
+.shift-body:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.shift-body p {
+  margin: 9px auto;
+}
+.shift-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 14px;
+  background: linear-gradient(112deg, #332376, #6b2272 58%, #2b1655);
+  border-bottom: 2px solid #ec6bb0;
+  position: relative;
+  overflow: hidden;
+}
+.shift-banner b {
+  font: 400 19px Title;
+}
+.shift-banner span,
+.shift-body small {
+  font-size: 14px;
+  color: #d3ccff;
+}
+.shift-banner::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: linear-gradient(90deg, transparent, #65fff1 94%, white);
+  animation: shift-trail 0.95s ease-out both;
+}
+@keyframes shift-trail {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.shift-report {
+  color: #ffcf91;
+}
+.shift-best,
+.shift-link {
+  color: var(--accent);
+}
+.shift-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.shift-actions button {
+  padding: 6px 3px;
+  font-size: clamp(14px, 3vw, 16px);
+}
+@media (max-height: 400px) {
+  .shift-banner {
+    padding: 6px;
+  }
+  .shift-body p {
+    margin: 5px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shift-banner::before {
+    animation: none;
+  }
+}

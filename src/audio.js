@@ -29,6 +29,7 @@ const cues = {
     voice('triangle', hz(52), hz(52), 0.35, 0.05, 0.33),
     bell(88, 0.1, 0.33),
   ],
+  daily: [bell(69, 0.07), bell(76, 0.06, 0.085), bell(79, 0.064, 0.18), bell(86, 0.082, 0.32)],
   loss: [voice('triangle', 245, 146, 0.22, 0.079), bell(55, 0.065, 0.14)],
   win: [bell(65, 0.1), bell(69, 0.09, 0.075), bell(72, 0.09, 0.15), bell(77, 0.1, 0.225)],
 }
@@ -326,6 +327,7 @@ export function raceAudio(makeContext = () => new AudioContext()) {
           lastBeat = tick
           const beat = score.slots[tick % score.slots.length]
           play('music', state.boost || state.limit - state.elapsed < 5 ? beat.surge : beat.notes)
+          if (state.progress >= 0.75 && beat.finale) play('music', beat.finale)
         }
       }
     },

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { fresh, LEGACY_LEVELS } from '../src/campaign.js'
 import { checkRace } from './smoke-race.mjs'
 import { checkReplay } from './smoke-replay.mjs'
+import { checkDaily } from './smoke-daily.mjs'
 import { checkSprint } from './smoke-sprint.mjs'
 import { checkInsets } from './smoke-insets.mjs'
 import { checkAudio } from './smoke-audio.mjs'
@@ -71,8 +72,9 @@ async function open(
       return route.fulfill({
         contentType: 'text/javascript',
         body: `
-      window.calls=[]; window.events={}
+      document.documentElement.lang='und'; window.calls=[]; window.events={}
       window.YaGames={init:async()=>({
+        environment:{i18n:{get lang(){calls.push('locale');return '${mode === 'yandex' ? 'ru' : 'en'}'}}},
         on:(k,fn)=>window.events[k]=fn,
         features:{LoadingAPI:{ready:()=>calls.push('ready')},GameplayAPI:{start:()=>calls.push('start'),stop:()=>calls.push('stop')}},
         auth:{openAuthDialog:async()=>{if(window.cancelLogin)throw new Error('Cancel');localStorage.auth='true'}},
@@ -139,6 +141,7 @@ try {
   await checkRace(open)
   await checkReplay(open)
   await checkSprint(open)
+  await checkDaily(open)
   await checkAudio(open)
   for (const [mode, client] of [
     ['vk', 'vk'],
@@ -160,6 +163,11 @@ try {
       for (const method of ['Init', 'StorageGet', 'StorageSet', 'CheckNativeAds', 'ShowNativeAds'])
         assert.ok(calls.includes('VKWebApp' + method), method)
     } else {
+      const boot = await p.evaluate(() => ({ lang: document.documentElement.lang, calls: window.calls }))
+      assert.equal(boot.lang, 'ru')
+      assert.ok(
+        boot.calls.indexOf('locale') >= 0 && boot.calls.indexOf('locale') < boot.calls.indexOf('ready')
+      )
       await click('login')
       await p.waitForSelector('dialog', { state: 'hidden' })
       await p.click('#menu')

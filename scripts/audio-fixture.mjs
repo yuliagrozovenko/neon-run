@@ -15,7 +15,7 @@ export async function installAudioFixture(page) {
       return {
         ...modules[0],
         compileScore,
-        async renderScore(level, seconds) {
+        async renderScore(level, seconds, finale = false) {
           const ctx = new OfflineAudioContext(1, Math.round(24_000 * seconds), 24_000)
           const score = compileScore(level)
           const mix = ctx.createGain()
@@ -26,8 +26,9 @@ export async function installAudioFixture(page) {
           mix.connect(compressor).connect(ctx.destination)
           const noise = noiseBuffer(ctx)
           for (let i = 0; i * score.step < seconds; i++) {
-            for (const note of score.slots[i % score.slots.length].notes)
-              renderVoice(ctx, mix, noise, { ...note, delay: i * score.step })
+            const slot = score.slots[i % score.slots.length]
+            const notes = finale && slot.finale ? [...slot.notes, ...slot.finale] : slot.notes
+            for (const note of notes) renderVoice(ctx, mix, noise, { ...note, delay: i * score.step })
           }
           return (await ctx.startRendering()).getChannelData(0)
         },

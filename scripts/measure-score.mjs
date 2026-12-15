@@ -16,7 +16,8 @@ function count(reuse) {
   const make = (level) => {
     counts.compilations++
     const score = compileScore(level)
-    for (const { notes, surge } of score.slots) counts.descriptors += new Set([...notes, ...surge]).size
+    for (const { notes, surge, finale } of score.slots)
+      counts.descriptors += new Set([...notes, ...surge, ...(finale ?? [])]).size
     return score
   }
   const open = reuse ? scoreCache(make) : make
@@ -31,6 +32,7 @@ function count(reuse) {
       last = tick
       const slot = score.slots[tick % score.slots.length]
       counts.playbackSlots++
+      if (slot.finale && elapsed / seconds >= 0.75) counts.scheduledNotes += slot.finale.length
       counts.scheduledNotes += (elapsed > seconds - 5 ? slot.surge : slot.notes).length
     }
   }

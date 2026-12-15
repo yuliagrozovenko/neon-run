@@ -41,6 +41,7 @@ let lastDraw = 0,
   scope,
   reference,
   recorder,
+  daily,
   sprint,
   showGhost = true
 const keys = new Set(),
@@ -77,18 +78,23 @@ const dash = {
 function load(level) {
   state = race(level)
   scope = app.replayScope
+  daily = app.daily
   sprint = app.sprint
   // Даже без записи личного призрака кубок может показать отрезки текущей попытки.
-  const track = (scope || sprint) && trackReplay(state)
-  const best = personalBest(device, scope, track)
+  const track = !daily && (scope || sprint) && trackReplay(state)
+  const best = daily ? null : personalBest(device, scope, track)
   reference = sprint ? sprint.ghost(best) : best
   recorder = track && lapRecorder(track)
   ready = true
   dtBank = 0
   textUntil = 0
-  $('district').textContent = sprint
-    ? 'Кубок ' + (sprint.index + 1) + '/3 · ' + sprint.name
-    : chapters[chapter(level)] + ' · ' + (state.mission?.title || ['Спринт', 'Разряд', 'Слалом'][state.mode])
+  $('district').textContent = daily
+    ? 'Ночная смена · ' + daily.stamp
+    : sprint
+      ? 'Кубок ' + (sprint.index + 1) + '/3 · ' + sprint.name
+      : chapters[chapter(level)] +
+        ' · ' +
+        (state.mission?.title || ['Спринт', 'Разряд', 'Слалом'][state.mode])
   $('course').textContent = 'Трасса ' + String(level).padStart(2, '0')
   $('dash').hidden = true
   $('splash').hidden = false
@@ -103,6 +109,8 @@ function load(level) {
     : controls
   dash.note('')
   update()
+  // SDK получает ready только после отрисовки: без чёрной заставки на первом кадре.
+  draw(state, app.skin, ready, performance.now(), app.effect)
 }
 function run() {
   if (!ready || $('modal').open || $('game').inert) return
@@ -202,7 +210,7 @@ function update() {
       Array.from(lanes.children).forEach((el, i) => el.classList.toggle('target', i === gate.lane))
     }
   }
-  dash.count(sprint ? 'Цель ' + sprint.target / 1000 + ' с' : objective(s).text)
+  dash.count(daily ? daily.progress(s) : sprint ? 'Цель ' + sprint.target / 1000 + ' с' : objective(s).text)
   if (gate) {
     dash.distance(Math.ceil(gate.d - s.d) + ' м')
     // Центры четырёх полос лежат в координатах дороги от −0,72 до 0,72.
@@ -289,7 +297,9 @@ function frame(now) {
       app.driveSound(state, inputs.brake)
     }
     update()
-    if (state.result && sprint) {
+    if (state.result && daily) {
+      app.finishDaily(state)
+    } else if (state.result && sprint) {
       app.finishSprint(state.result, state.elapsed, currentLap(), reference)
     } else if (state.result) {
       const contract = objective(state)

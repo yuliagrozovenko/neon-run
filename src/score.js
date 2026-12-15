@@ -191,7 +191,22 @@ export function compileScore(level) {
         at % 4 === 2
           ? immutable([...steady, percussion('noise', 7800, 5620 + color.kit * 70, 0.43, step, 0.059)])
           : steady
-      slots.push(immutable({ notes: steady, surge }))
+      // Финальная четверть: синкопированный ответ между ударами баса.
+      const pickup = at === 1 || at === stepsPerBar - 3
+      const pitch = at === 1 ? [4, 7, 9][(bar + turn) % 3] : [9, 4, 7][(bar + color.kit) % 3]
+      const finale = pickup
+        ? immutable([
+            pitched(
+              'pad',
+              bar % 2 ? 'sine' : 'triangle',
+              key + 24 + degree(mode, root + pitch),
+              1.68,
+              step,
+              0.034
+            ),
+          ])
+        : null
+      slots.push(immutable({ notes: steady, surge, finale }))
     }
   }
   return immutable({ level, bpm, stepsPerBar, bars, step, rate: 1 / step, slots: immutable(slots) })

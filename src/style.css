@@ -1,4 +1,5 @@
 @import './base.css';
+@import './daily.css';
 @font-face {
   font-family: Title;
   src: url('@fontsource/russo-one/files/russo-one-cyrillic-400-normal.woff2');

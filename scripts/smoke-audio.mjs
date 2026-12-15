@@ -125,7 +125,7 @@ async function measurePCM(p) {
       return { rms: Math.sqrt(sum / data.length), peak, zero }
     }
     const tones = {}
-    for (const kind of ['start', 'time', 'nitro', 'repair', 'contact', 'sector', 'win', 'loss'])
+    for (const kind of ['start', 'time', 'nitro', 'repair', 'contact', 'sector', 'win', 'loss', 'daily'])
       tones[kind] = await pcm((ctx, noise) => {
         for (const note of tonePlan(kind)) renderVoice(ctx, ctx.destination, noise, note)
       })
@@ -171,8 +171,13 @@ async function measurePCM(p) {
         maxError,
       })
     }
-    return { tones, motor, scores }
+    const end = await renderScore(1, 6, true)
+    const difference = Math.sqrt(end.reduce((sum, v, i) => sum + (v - reference[i]) ** 2, 0) / end.length)
+    const peak = end.reduce((max, v) => Math.max(max, Math.abs(v)), 0)
+    return { tones, motor, scores, difference, peak }
   })
+  assert.ok(values.difference > 0.002 && values.peak < 0.4)
+  console.log('Finale RMS delta / peak:', values.difference.toFixed(5), values.peak.toFixed(5))
   const rms = values.motor.map((x) => x.rms)
   assert.ok(rms[0] > 0 && rms[1] > rms[0] && rms[2] > rms[1])
   assert.equal(new Set(values.motor.map((x) => x.zero)).size, 5)

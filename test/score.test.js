@@ -30,6 +30,8 @@ test('500 real lead lines differ even after removing tempo and transposition', (
     openings.add(JSON.stringify(lead.slice(0, 20)))
     const chords = s.slots.flatMap(({ notes }) => notes.filter((n) => n.role === 'pad').map((n) => n.midi))
     harmonies.set(chapter(level), [s.stepsPerBar, chords.map((m) => m - chords[0])])
+    assert.equal(s.slots.filter((slot) => slot.finale).length, 2 * s.bars)
+    assert.ok(s.slots.every(({ surge, finale }) => surge.length + (finale?.length ?? 0) <= 6))
     assert.ok(s.slots.some(({ notes, surge }) => surge.length > notes.length))
     assert.ok(s.slots.every(({ notes, surge }) => surge.length <= 6 && notes.every((n) => n.length > 0)))
   }

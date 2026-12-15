@@ -5,14 +5,16 @@ import { race, step, lanes } from '../src/game.js'
 import { LEGACY_LEVELS, LEVELS, CUP_SIZE, clamp } from '../src/campaign.js'
 import { cups, objective } from '../src/circuits.js'
 
-function drive(s, offset) {
+function drive(s, offset, seekGate = false) {
   for (let tick = 0; !s.result && tick < 90 * 55; tick++) {
     const soon = s.traffic.filter((t) => !t.energy && !t.done && t.d > s.d - 4 && t.d - s.d < 76)
+    const gate = seekGate && s.gates.find((g) => !g.done && g.d - s.d < 90)
     let choice = 0,
       best = -Infinity
     for (const lane of lanes) {
       const shift = Math.abs(s.x - lane)
       let score = -shift + offset * lane
+      if (gate && lane === lanes[gate.lane]) score += 2
       for (const t of soon) {
         const time = Math.max(0, (t.d - s.d) / Math.max(s.v - t.v, 20))
         const diff = lanes[t.lane] - s.x
@@ -46,6 +48,16 @@ test('all classic courses have a viable route and match the original generation'
     createHash('sha256').update(JSON.stringify(classic)).digest('hex'),
     'd22165ef6be281bf12f271f4b68d96df6b343b5d9e877f7fedc95e3f5a3240bc'
   )
+})
+function meetsDailyTargets(s) {
+  assert.ok(s.result?.stars && s.cleared >= 1 && s.health >= 3 && s.passed >= 2, 'Трасса №' + s.level)
+}
+test('classic practice routes can meet all three night shift goals with normal input', () => {
+  for (let level = 1; level <= LEGACY_LEVELS; level++) {
+    const s = race(level)
+    drive(s, 0, true)
+    meetsDailyTargets(s)
+  }
 })
 test('pads refill nitro, crashes have a cooldown, timeout stops simulation', () => {
   const s = race(12)
@@ -121,6 +133,7 @@ test('every cup trace and qualifying target can be driven with stock steering an
       step(s, input, 1 / 90)
     }
     if (s.result?.stars && objective(s).achieved) wins.push(level)
+    if (!s.mission.final) meetsDailyTargets(s)
   }
   assert.deepEqual(
     wins,

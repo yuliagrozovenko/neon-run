@@ -59,7 +59,9 @@ export async function scene(canvas) {
     }
     return filtered
   }
+  let road, floor, paintedDistrict
   function resize() {
+    road = floor = null
     ratio = Math.min(2, devicePixelRatio)
     w = canvas.clientWidth
     h = canvas.clientHeight
@@ -230,7 +232,35 @@ export async function scene(canvas) {
     }
     ctx.restore()
   }
-  function drawCar(x, y, width, index, boost = false, lean = 0, lamps = false) {
+  function arch(g, p, time) {
+    const width = 0.53 * p.r
+    const x = p.x + lanes[g.lane] * p.r
+    ctx.save()
+    ctx.translate(x, p.y)
+    ctx.scale(width / 100, width / 100)
+    const tone = gateColors[g.type]
+    ctx.strokeStyle = tone
+    ctx.fillStyle = tone
+    ctx.lineWidth = 4.3
+    ctx.beginPath()
+    ctx.moveTo(-50, 0)
+    ctx.lineTo(-50, -66)
+    ctx.lineTo(-35, -84)
+    ctx.lineTo(35, -84)
+    ctx.lineTo(50, -66)
+    ctx.lineTo(50, 0)
+    ctx.stroke()
+    ctx.fillStyle = '#14133a'
+    ctx.fillRect(-32, -96, 64, 27)
+    ctx.fillStyle = tone
+    ctx.font = 'bold 21px Body'
+    ctx.textAlign = 'center'
+    ctx.fillText(['+1 с', 'N₂O', '✚'][g.type], 0, -75)
+    ctx.globalAlpha = 0.5 + 0.24 * Math.cos(time * 7)
+    ctx.fillRect(-48, -4.8, 96, 4.8)
+    ctx.restore()
+  }
+  function drawCar(x, y, width, index, boost = false, lean = 0, lamps = false, elapsed = 0) {
     ctx.save()
     ctx.translate(x, y)
     ctx.rotate(lean * 0.035)
@@ -262,16 +292,19 @@ export async function scene(canvas) {
         const a = width * 0.27 * side
         ctx.shadowColor = '#1aecff'
         ctx.shadowBlur = 16
+        const wave = reduced.matches ? 0 : Math.sin(elapsed * 23 + side)
+        const jet = height * (0.55 + wave * 0.08)
+        const base = -height * 0.06
+        polygon('#189fff', a - width * 0.08, base, a + width * 0.08, base, a + side * width * 0.13, jet)
         polygon(
-          '#189fff',
-          a - 25,
-          -8,
-          a + 18,
-          -8,
-          a + side * 35,
-          height * (reduced.matches ? 0.55 : 0.45 + Math.random() * 0.2)
+          'white',
+          a - width * 0.048,
+          base,
+          a + width * 0.048,
+          base,
+          a + side * width * 0.083,
+          jet * 0.6
         )
-        polygon('white', a - 13, -8, a + 13, -8, a + side * 26, height * 0.3)
       }
     ctx.restore()
   }
@@ -348,14 +381,18 @@ export async function scene(canvas) {
       ctx.drawImage(ribbon, (drift - 0.25) * w, 0, w * 1.25, horizon * (0.72 + 0.1 * Math.sin(time)))
       ctx.restore()
     }
-    const road = ctx.createLinearGradient(0, horizon, 0, h)
-    road.addColorStop(0, district?.road[0] ?? '#812568')
-    road.addColorStop(0.28, district?.road[1] ?? '#2a164d')
-    road.addColorStop(1, district?.road[2] ?? '#110f29')
-    const floor = ctx.createLinearGradient(0, horizon, 0, h)
-    floor.addColorStop(0, district?.verge[0] ?? '#fe118c')
-    floor.addColorStop(0.13, district?.verge[1] ?? '#401256')
-    floor.addColorStop(1, district?.verge[2] ?? '#160d34')
+    // Цвета статичны до смены района; геометрию сбрасывает resize.
+    if (!road || paintedDistrict !== district) {
+      paintedDistrict = district
+      road = ctx.createLinearGradient(0, horizon, 0, h)
+      road.addColorStop(0, district?.road[0] ?? '#812568')
+      road.addColorStop(0.28, district?.road[1] ?? '#2a164d')
+      road.addColorStop(1, district?.road[2] ?? '#110f29')
+      floor = ctx.createLinearGradient(0, horizon, 0, h)
+      floor.addColorStop(0, district?.verge[0] ?? '#fe118c')
+      floor.addColorStop(0.13, district?.verge[1] ?? '#401256')
+      floor.addColorStop(1, district?.verge[2] ?? '#160d34')
+    }
     ctx.fillStyle = floor
     ctx.fillRect(0, horizon + 1, w, h)
     const far = project(700),
@@ -417,51 +454,24 @@ export async function scene(canvas) {
         }
       }
     }
+    const visible = s.traffic.filter((t) => !t.done && t.d - s.d < 300 && t.d > s.d - 4)
     for (const g of s.gates) {
-      const z = g.d - s.d
-      if (g.done || z > 270) continue
+      if (g.done || g.d - s.d > 270) continue
       if (g.linked !== false) corridor(g, s, project)
-      const p = project(z)
-      const width = 0.53 * p.r
-      const x = p.x + lanes[g.lane] * p.r
-      ctx.save()
-      ctx.translate(x, p.y)
-      ctx.scale(width / 100, width / 100)
-      const tone = gateColors[g.type]
-      ctx.strokeStyle = tone
-      ctx.fillStyle = tone
-      ctx.lineWidth = 4.3
-      ctx.beginPath()
-      ctx.moveTo(-50, 0)
-      ctx.lineTo(-50, -66)
-      ctx.lineTo(-35, -84)
-      ctx.lineTo(35, -84)
-      ctx.lineTo(50, -66)
-      ctx.lineTo(50, 0)
-      ctx.stroke()
-      ctx.fillStyle = '#14133a'
-      ctx.fillRect(-32, -96, 64, 27)
-      ctx.fillStyle = tone
-      ctx.font = 'bold 21px Body'
-      ctx.textAlign = 'center'
-      ctx.fillText(['+1 с', 'N₂O', '✚'][g.type], 0, -75)
-      ctx.globalAlpha = 0.5 + 0.24 * Math.cos(time * 7)
-      ctx.fillRect(-48, -4.8, 96, 4.8)
-      ctx.restore()
+      visible.push(g)
     }
+    // Арки и машины рисуем от дальних к ближним: иначе далёкие машины закрывают табло бонуса.
+    visible.sort((a, b) => b.d - a.d)
     const remaining = s.length - s.d
     if (remaining < 220) {
       const p = project(remaining)
+      let row = p
       for (let j = 0; j < 3; j++) {
+        const next = project(remaining + j + 1)
         for (let i = 0; i < 18; i++) {
-          quad(
-            project(remaining + j + 1),
-            project(remaining + j),
-            i / 9 - 1,
-            (i + 1) / 9 - 1,
-            (i + j) % 2 ? '#f8f6ff' : '#21122c'
-          )
+          quad(next, row, i / 9 - 1, (i + 1) / 9 - 1, (i + j) % 2 ? '#f8f6ff' : '#21122c')
         }
+        row = next
       }
       ctx.fillStyle = '#ff3a90'
       for (const side of [-1, 1]) ctx.fillRect(p.x + side * p.r - p.r * 0.024, p.y - p.r, p.r * 0.048, p.r)
@@ -472,9 +482,6 @@ export async function scene(canvas) {
       ctx.fillStyle = '#78fff8'
       ctx.fillText('ФИНИШ', p.x, p.y - 0.81 * p.r)
     }
-    const visible = s.traffic
-      .filter((t) => !t.done && t.d - s.d < 300 && t.d > s.d - 4)
-      .sort((a, b) => b.d - a.d)
     const ghostZ = ghost ? ghost.d - s.d : -1
     // Не выдаём машину игрока за призрак, пока они ещё едут в одной точке.
     let remainingGhost =
@@ -486,8 +493,12 @@ export async function scene(canvas) {
     for (const t of visible) {
       const z = t.d - s.d
       if (remainingGhost && z < ghostZ) ghostLayer()
-      const p = project(z),
-        x = trafficX(t)
+      const p = project(z)
+      if (t.start !== undefined) {
+        arch(t, p, time)
+        continue
+      }
+      const x = trafficX(t)
       p.x += x * p.r
       if (t.trigger !== undefined && t.d < t.cap && z > 9 && z < 64)
         slipstream(z, project, x, s.drafting >= 0.25 && Math.abs(x - s.x) < 0.22, s.elapsed)
@@ -553,14 +564,17 @@ export async function scene(canvas) {
     if (s.boost && !reduced.matches) {
       ctx.strokeStyle = '#84ffffaa'
       ctx.lineWidth = 1.5
+      // Полосы разлетаются от горизонта; на паузе сохраняют фазу и не мерцают.
+      ctx.beginPath()
       for (let i = 0; i < 26; i++) {
-        const u = Math.random(),
-          x = (Math.random() < 0.5 ? 1 : -1) * w * (0.3 + Math.random() * 0.3)
-        ctx.beginPath()
-        ctx.moveTo(w / 2 + x, h * u)
-        ctx.lineTo(w / 2 + x * 1.18, h * (u + 0.2 * (u - 0.4)))
-        ctx.stroke()
+        const t = (s.elapsed * (1.5 + (i % 4) * 0.22) + i * 0.618) % 1
+        const x = (i % 2 ? 1 : -1) * w * (0.29 + 0.25 * t)
+        const y = h * (((i * 0.373) % 1) - 0.42)
+        const streak = 0.19 * Math.sin(Math.PI * t)
+        ctx.moveTo(w / 2 + x, horizon + y * t)
+        ctx.lineTo(w / 2 + x * (1 + streak), horizon + y * (t + streak))
       }
+      ctx.stroke()
     }
     if (reduced.matches || !s.inv || Math.floor(now / 85) % 3 !== 1)
       drawCar(
@@ -570,7 +584,8 @@ export async function scene(canvas) {
         skin,
         s.boost,
         s.lean,
-        s.braking
+        s.braking,
+        s.elapsed
       )
     if (reduced.matches && s.inv) {
       // Статичная рамка сохраняет сигнал контакта без мигания машины и вспышки на весь экран.

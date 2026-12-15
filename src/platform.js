@@ -35,6 +35,10 @@ function basic() {
 
 export async function yandex(window, paid, pause) {
   const sdk = await limit(window.YaGames.init())
+  // Язык из окружения SDK выбираем до LoadingAPI.ready и подготовки первой трассы.
+  const supported = ['ru']
+  const preferred = sdk.environment?.i18n?.lang
+  if (window.document) window.document.documentElement.lang = supported.includes(preferred) ? preferred : 'ru'
   const platform = basic()
   platform.identity = 'ya'
   platform.service = 'Яндекс Игры'

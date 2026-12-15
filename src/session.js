@@ -1,3 +1,4 @@
+import { dailyPanel, dailyRoute } from './daily.js'
 import { boutique } from './boutique.js'
 import { connect, storage } from './platform.js'
 import { contract, win, LEVELS, chapter, chapterRange } from './campaign.js'
@@ -23,6 +24,8 @@ export async function session(options) {
     sdk,
     game,
     cup,
+    daily,
+    shiftBest,
     leg = -1,
     finished = false,
     pending = false,
@@ -45,6 +48,10 @@ export async function session(options) {
       if (leg < 0) return null
       return { ...sprintStages[leg], index: leg, ghost: (best) => cup.ghost(leg, best) }
     },
+    get daily() {
+      return daily
+    },
+    finishDaily,
     openSprint,
     finishSprint,
     get effect() {
@@ -109,7 +116,8 @@ export async function session(options) {
     audio.reset()
     if (!restore) api.data.run = null
     sync()
-    if (leg >= 0) game.load(sprintStages[leg].level)
+    if (daily) game.load(daily.level)
+    else if (leg >= 0) game.load(sprintStages[leg].level)
     else game.load(api.data.level, restore ? api.data.run : null)
     if (!restore) api.save(true)
     sync()
@@ -135,6 +143,32 @@ export async function session(options) {
     modal.close()
     resultSound = false
     sync()
+  }
+  function openDaily() {
+    if (started || finished || pending || root.inert) return
+    daily = dailyRoute(api.data.stars.length)
+    shiftBest = null
+    dailyBoard()
+  }
+  function driveDaily() {
+    load(true)
+    game.run()
+  }
+  function leaveDaily() {
+    daily = null
+    load(true)
+    $('menu').focus({ preventScroll: true })
+  }
+  function dailyBoard(state = null) {
+    const panel = dailyPanel(daily, state, shiftBest, button)
+    show(panel.title, panel.content, { drive: driveDaily, leave: leaveDaily }, leaveDaily, panel.cue)
+    modal.querySelector('[data-act=drive]').focus({ preventScroll: true })
+  }
+  function finishDaily(state) {
+    if (finished || !daily) return
+    finished = true
+    if (daily.success(state)) shiftBest = Math.min(shiftBest ?? Infinity, state.elapsed)
+    dailyBoard(state)
   }
   function openSprint() {
     if (started || finished || pending || root.inert) return
@@ -386,9 +420,9 @@ export async function session(options) {
       menu()
       modal.querySelector('[data-act=ghost]')?.focus()
     }
-    if (leg >= 0) {
+    if (leg >= 0 || daily) {
       show(
-        'Пауза · Кубок ' + (leg + 1) + '/3',
+        daily ? 'Пауза · Ночная смена' : 'Пауза · Кубок ' + (leg + 1) + '/3',
         button('play', 'Продолжить', 'primary') +
           button('restart', 'Повторить заезд') +
           ghostButton +
@@ -396,10 +430,10 @@ export async function session(options) {
           button('leave', 'Выйти в кампанию'),
         {
           play: resume,
-          restart: () => driveSprint(leg),
+          restart: daily ? driveDaily : () => driveSprint(leg),
           ghost: toggleGhost,
           audio: () => audioMenu(),
-          leave: leaveSprint,
+          leave: daily ? leaveDaily : leaveSprint,
         },
         resume
       )
@@ -417,7 +451,10 @@ export async function session(options) {
     show(
       options.title,
       button('play', started ? 'Продолжить' : 'К игре', 'primary') +
-        (started ? '' : button('sprint', 'Кубок «Три огня»')) +
+        (started
+          ? ''
+          : button('sprint', 'Кубок «Три огня»') +
+            button('daily', 'Ночная смена · трасса дня', 'shift-link')) +
         button('map', options.map) +
         button('restart', 'Начать заново') +
         ghostButton +
@@ -429,6 +466,7 @@ export async function session(options) {
       {
         play: resume,
         sprint: openSprint,
+        daily: openDaily,
         map: () => stages(),
         restart: () => load(),
         ghost: toggleGhost,
