@@ -94,6 +94,42 @@ export async function yandex(window, paid, pause) {
 }
 
 export async function vk(bridge, query, pause) {
+  const previous = new Map()
+  let active = true,
+    hidden = false
+  function onEvent({ detail }) {
+    if (!active || !detail) return
+    const { type, data } = detail
+    if ((type === 'VKWebAppUpdateConfig' || type === 'VKWebAppUpdateInsets') && data?.insets) {
+      const style = document.documentElement.style
+      for (const side of ['top', 'right', 'bottom', 'left']) {
+        const n = data.insets[side]
+        if (!Number.isFinite(n) || n < 0 || n > 160) continue
+        const name = '--inset-' + side
+        if (!previous.has(name)) previous.set(name, style.getPropertyValue(name))
+        style.setProperty(name, n + 'px')
+      }
+    }
+    if (type === 'VKWebAppViewHide' || type === 'VKWebAppViewRestore') {
+      hidden = type === 'VKWebAppViewHide'
+      pause('sdk', hidden)
+    }
+  }
+  // Оболочка может прислать размеры или скрыть игру до ответа на Init.
+  bridge.subscribe(onEvent)
+  try {
+    return await startVk(bridge, query)
+  } catch (error) {
+    // При переходе к локальному режиму запоздалые события уже не должны менять игру.
+    active = false
+    bridge.unsubscribe(onEvent)
+    for (const [name, value] of previous) document.documentElement.style.setProperty(name, value)
+    if (hidden) pause('sdk', false)
+    throw error
+  }
+}
+
+async function startVk(bridge, query) {
   const platform = basic()
   await limit(bridge.send('VKWebAppInit'))
   let launch = {}
@@ -121,16 +157,6 @@ export async function vk(bridge, query, pause) {
     platform.authorized = true
     return true
   }
-  bridge.subscribe(({ detail }) => {
-    if (detail.type === 'VKWebAppUpdateConfig' && detail.data?.insets)
-      for (const k of ['top', 'right', 'bottom', 'left']) {
-        const n = detail.data.insets[k]
-        if (Number.isFinite(n) && n >= 0 && n <= 160)
-          document.documentElement.style.setProperty('--inset-' + k, n + 'px')
-      }
-    if (detail.type === 'VKWebAppViewHide') pause('sdk', true)
-    if (detail.type === 'VKWebAppViewRestore') pause('sdk', false)
-  })
   async function cloud() {
     const { keys } = await limit(bridge.send('VKWebAppStorageGet', { keys: [key] }))
     platform.remote = readSave(keys.find((k) => k.key === key)?.value)
@@ -172,7 +198,7 @@ export async function connect(pause) {
       return await yandex(window, import.meta.env.MODE === 'yandex', pause)
     }
     if (import.meta.env.MODE === 'vk' || import.meta.env.MODE === 'vk-paid') {
-      const { default: bridge } = await import('@vkontakte/vk-bridge')
+      const { default: bridge } = await import('./vk-bridge.js')
       return await vk(bridge, new URLSearchParams(location.search), pause)
     }
   } catch (e) {

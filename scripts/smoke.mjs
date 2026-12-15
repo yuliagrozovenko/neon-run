@@ -4,12 +4,13 @@ import { unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
 import { fresh } from '../src/campaign.js'
 import { checkRace } from './smoke-race.mjs'
+import { checkInsets } from './smoke-insets.mjs'
 
 const browser = await launchBrowser()
 const errors = []
 async function open(
   mode,
-  { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok', clock = false } = {}
+  { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok', clock = false, init = null } = {}
 ) {
   const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: 'reduce' })
   page.setDefaultTimeout(16000)
@@ -29,12 +30,26 @@ async function open(
     : unzipSync(await readFile('release/' + mode + '.zip'))
   if (!offline) assert.ok('index.html' in zip)
   if (mode === 'vk')
-    await page.addInitScript(() => {
+    await page.addInitScript((init) => {
       window.vkCalls = []
       window.addEventListener('message', (e) => {
         const { handler, params, type } = e.data
         if (type !== 'vk-connect') return
         window.vkCalls.push(handler)
+        if (handler === 'VKWebAppInit' && init) {
+          window.postMessage({ type: init.type, data: { insets: init.insets } }, '*')
+          if (init.fail) {
+            window.postMessage({ type: 'VKWebAppViewHide', data: {} }, '*')
+            window.postMessage(
+              {
+                type: handler + 'Failed',
+                data: { request_id: params.request_id, error_type: 'client_error', error_data: {} },
+              },
+              '*'
+            )
+            return
+          }
+        }
         window.postMessage(
           {
             type: handler + 'Result',
@@ -43,7 +58,7 @@ async function open(
           '*'
         )
       })
-    })
+    }, init)
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url())
     const file = url.pathname.slice(1)
@@ -115,6 +130,7 @@ try {
   await late.screenshot({ path: 'release/screens/mobile.jpg', quality: 88 })
   await late.close()
   console.log('Offline and web builds OK')
+  await checkInsets(open)
   await checkRace(open)
   for (const [mode, client] of [
     ['vk', 'vk'],

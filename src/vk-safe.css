@@ -1,0 +1,24 @@
+:root {
+  --safe-top: max(var(--inset-top, 0px), env(safe-area-inset-top));
+  --safe-left: max(var(--inset-left, 0px), env(safe-area-inset-left));
+  --safe-right: max(var(--inset-right, 0px), env(safe-area-inset-right));
+}
+#modal {
+  inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  width: min(410px, 94vw, 100vw - var(--safe-left) - var(--safe-right) - 12px);
+  max-height: min(92dvh, 100dvh - var(--safe-top) - var(--safe-bottom) - 12px);
+}
+/* Учитываем выступающие края наклонённых кнопок и тень кнопки старта. */
+header {
+  padding-left: max(3vw, calc(var(--safe-left) + 4px));
+  padding-right: max(3vw, var(--safe-right));
+}
+.launch {
+  max-width: calc(100vw - 2 * max(var(--safe-left), var(--safe-right)) - 20px);
+}
+.steer {
+  left: max(4vw, calc(var(--safe-left) + 6px));
+}
+#nitro {
+  right: max(4vw, calc(var(--safe-right) + 9px));
+}
