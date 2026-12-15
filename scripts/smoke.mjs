@@ -2,31 +2,60 @@ import { launchBrowser } from './browser.mjs'
 import { readFile, mkdir } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
-import { fresh } from '../src/campaign.js'
+import { fresh, LEGACY_LEVELS } from '../src/campaign.js'
+import { checkRace } from './smoke-race.mjs'
+import { checkReplay } from './smoke-replay.mjs'
+import { checkDaily } from './smoke-daily.mjs'
+import { checkSprint } from './smoke-sprint.mjs'
+import { checkInsets } from './smoke-insets.mjs'
+import { checkAudio } from './smoke-audio.mjs'
 
 const browser = await launchBrowser()
 const errors = []
-async function open(mode, { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok' } = {}) {
+async function open(
+  mode,
+  { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok', clock = false, init = null } = {}
+) {
   const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: 'reduce' })
   page.setDefaultTimeout(16000)
+  if (clock) {
+    await page.clock.install({ time: 0 })
+    await page.clock.pauseAt(60000)
+  }
   page.on('pageerror', (e) => errors.push(mode + ' ' + e.message))
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(mode + ' ' + m.text().slice(0, 200))
   })
-  if (seed)
-    await page.addInitScript((s) => localStorage.setItem('neon_run_v1:browser', JSON.stringify(s)), seed)
+  if (seed) {
+    const key = seed.level > LEGACY_LEVELS ? 'neon_run_v1_cups:browser' : 'neon_run_v1:browser'
+    await page.addInitScript(([key, s]) => localStorage.setItem(key, JSON.stringify(s)), [key, seed])
+  }
   const offline = mode === 'offline'
   const zip = offline
     ? { 'index.html': await readFile('release/NeonRun.html') }
     : unzipSync(await readFile('release/' + mode + '.zip'))
   if (!offline) assert.ok('index.html' in zip)
   if (mode === 'vk')
-    await page.addInitScript(() => {
+    await page.addInitScript((init) => {
       window.vkCalls = []
       window.addEventListener('message', (e) => {
         const { handler, params, type } = e.data
         if (type !== 'vk-connect') return
         window.vkCalls.push(handler)
+        if (handler === 'VKWebAppInit' && init) {
+          window.postMessage({ type: init.type, data: { insets: init.insets } }, '*')
+          if (init.fail) {
+            window.postMessage({ type: 'VKWebAppViewHide', data: {} }, '*')
+            window.postMessage(
+              {
+                type: handler + 'Failed',
+                data: { request_id: params.request_id, error_type: 'client_error', error_data: {} },
+              },
+              '*'
+            )
+            return
+          }
+        }
         window.postMessage(
           {
             type: handler + 'Result',
@@ -35,7 +64,7 @@ async function open(mode, { viewport = { width: 1280, height: 720 }, seed = null
           '*'
         )
       })
-    })
+    }, init)
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url())
     const file = url.pathname.slice(1)
@@ -43,20 +72,22 @@ async function open(mode, { viewport = { width: 1280, height: 720 }, seed = null
       return route.fulfill({
         contentType: 'text/javascript',
         body: `
-      window.calls=[]; window.events={}
+      document.documentElement.lang='und'; window.calls=[]; window.events={}
       window.YaGames={init:async()=>({
+        environment:{i18n:{get lang(){calls.push('locale');return '${mode === 'yandex' ? 'ru' : 'en'}'}}},
         on:(k,fn)=>window.events[k]=fn,
         features:{LoadingAPI:{ready:()=>calls.push('ready')},GameplayAPI:{start:()=>calls.push('start'),stop:()=>calls.push('stop')}},
         auth:{openAuthDialog:async()=>{if(window.cancelLogin)throw new Error('Cancel');localStorage.auth='true'}},
         getPlayer:async()=>({getUniqueID:()=>localStorage.auth?'123':'guest',getName:()=>'Кира',
           isAuthorized:()=>!!localStorage.auth,
-          getData:async()=>localStorage.auth?window.account||{}:{},setData:async()=>calls.push('save')}),
+          getData:async()=>localStorage.auth?window.account||{}:{},
+          setData:async(data)=>{calls.push('save'); if(data.neon_run_v1_cups)window.lastSave=data.neon_run_v1_cups}}),
         getPayments:async()=>{calls.push('payments');return {
           getCatalog:async()=>[{id:'prism_paint',price:'75 ЯН'}],
           getPurchases:async()=>localStorage.owned?[{productID:'prism_paint'}]:[],
           purchase:async({id})=>{localStorage.owned='yes';return {productID:id}}
         }},
-        adv:{showRewardedVideo:({callbacks:c})=>{if(window.earn)c.onRewarded();c.onClose()}}
+        adv:{showRewardedVideo:({callbacks:c})=>{if(window.holdAd){window.pendingAd=c;return}if(window.earn)c.onRewarded();c.onClose()}}
       })}
     `,
       })
@@ -106,6 +137,12 @@ try {
   await late.screenshot({ path: 'release/screens/mobile.jpg', quality: 88 })
   await late.close()
   console.log('Offline and web builds OK')
+  await checkInsets(open)
+  await checkRace(open)
+  await checkReplay(open)
+  await checkSprint(open)
+  await checkDaily(open)
+  await checkAudio(open)
   for (const [mode, client] of [
     ['vk', 'vk'],
     ['vk', 'ok'],
@@ -126,6 +163,11 @@ try {
       for (const method of ['Init', 'StorageGet', 'StorageSet', 'CheckNativeAds', 'ShowNativeAds'])
         assert.ok(calls.includes('VKWebApp' + method), method)
     } else {
+      const boot = await p.evaluate(() => ({ lang: document.documentElement.lang, calls: window.calls }))
+      assert.equal(boot.lang, 'ru')
+      assert.ok(
+        boot.calls.indexOf('locale') >= 0 && boot.calls.indexOf('locale') < boot.calls.indexOf('ready')
+      )
       await click('login')
       await p.waitForSelector('dialog', { state: 'hidden' })
       await p.click('#menu')
@@ -138,6 +180,7 @@ try {
       assert.match(await p.textContent('dialog p'), /^0 /)
       await p.evaluate(() => (window.earn = true))
       await click('ad')
+      await p.waitForFunction(() => window.lastSave?.credits === 40)
       const calls = await p.evaluate(() => window.calls)
       assert.ok(calls.includes('ready'))
       assert.equal(calls.includes('payments'), mode === 'yandex')

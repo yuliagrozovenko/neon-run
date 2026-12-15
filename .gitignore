@@ -7,3 +7,6 @@ release/screens/
 *.db*
 *.sqlite*
 playwright-report/
+
+# Внешний видеоматериал комплекта публикации: node scripts/capture-promo.mjs --video
+promo/gameplay.mp4

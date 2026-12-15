@@ -125,10 +125,17 @@ dialog button {
   gap: 8px;
 }
 .pages button {
+  flex: 0 0 48px;
   width: 48px;
   font-size: 26px;
   margin: 0;
   padding: 2px;
+}
+.pages small {
+  display: block;
+  line-height: 1.5;
+  font-size: 0.78em;
+  opacity: 0.75;
 }
 .levels {
   display: grid;

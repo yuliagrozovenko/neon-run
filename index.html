@@ -28,7 +28,15 @@
       <section id="splash">
         <h1>Неоновый<br /><span>заезд</span></h1>
         <div class="launch">
-          <button id="go" class="primary" disabled>Старт <span>❯❯</span></button>
+          <div class="start-actions">
+            <button id="go" class="primary" disabled>Старт <span>❯❯</span></button>
+            <button id="sprint" aria-label="Кубок «Три огня»" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M6 3h12v5c0 9-12 9-12 0ZM6 5H2c0 4 2 6 5 6m11-6h4c0 4-2 6-5 6m-5 4v5m-5 1h10" />
+              </svg>
+              Кубок ×3
+            </button>
+          </div>
           <p id="controls"></p>
         </div>
       </section>
@@ -37,6 +45,13 @@
           <b id="speed">0</b> км/ч
           <div id="health"></div>
         </div>
+        <div id="gate-info">
+          <span id="gate-count"></span>
+          <span id="gate-bonus"></span>
+          <span id="gate-distance"></span>
+          <span id="gate-lanes" role="img"><span></span><span></span><span></span><span></span></span>
+        </div>
+        <p id="replay-split" aria-live="polite" hidden></p>
         <div id="note" role="status"></div>
         <button id="nitro" aria-label="Нитро">
           <span>НИТРО</span><i><em id="boost"></em></i>
@@ -46,7 +61,7 @@
         </div>
       </div>
     </main>
-    <dialog id="modal"></dialog>
+    <dialog id="modal" aria-labelledby="modal-heading"></dialog>
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

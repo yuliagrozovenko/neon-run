@@ -114,5 +114,5 @@ export function createOrders({ appId, secret, price, path, mode = 'test', now = 
     db.prepare("UPDATE orders SET status=? WHERE id=? AND status!='refunded'").run(status, row.id)
     return { response: { order_id: Number(order_id), app_order_id: row.id } }
   }
-  return { callback, entitlement, close: () => db.close() }
+  return { callback, entitlement, has, close: () => db.close() }
 }
