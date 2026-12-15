@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { fresh, LEGACY_LEVELS } from '../src/campaign.js'
 import { checkRace } from './smoke-race.mjs'
 import { checkReplay } from './smoke-replay.mjs'
+import { checkSprint } from './smoke-sprint.mjs'
 import { checkInsets } from './smoke-insets.mjs'
 import { checkAudio } from './smoke-audio.mjs'
 
@@ -137,6 +138,7 @@ try {
   await checkInsets(open)
   await checkRace(open)
   await checkReplay(open)
+  await checkSprint(open)
   await checkAudio(open)
   for (const [mode, client] of [
     ['vk', 'vk'],

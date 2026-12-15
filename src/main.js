@@ -41,6 +41,7 @@ let lastDraw = 0,
   scope,
   reference,
   recorder,
+  sprint,
   showGhost = true
 const keys = new Set(),
   holds = new Map()
@@ -77,17 +78,20 @@ function load(level) {
   state = race(level)
   scope = app.replayScope
   const track = scope && trackReplay(state)
-  reference = personalBest(device, scope, track)
+  sprint = app.sprint
+  const best = personalBest(device, scope, track)
+  reference = sprint ? sprint.ghost(best) : best
   recorder = track && lapRecorder(track)
   ready = true
   dtBank = 0
   textUntil = 0
-  $('district').textContent =
-    chapters[chapter(level)] + ' · ' + (state.mission?.title || ['Спринт', 'Разряд', 'Слалом'][state.mode])
+  $('district').textContent = sprint
+    ? 'Кубок ' + (sprint.index + 1) + '/3 · ' + sprint.name
+    : chapters[chapter(level)] + ' · ' + (state.mission?.title || ['Спринт', 'Разряд', 'Слалом'][state.mode])
   $('course').textContent = 'Трасса ' + String(level).padStart(2, '0')
   $('dash').hidden = true
   $('splash').hidden = false
-  $('go').disabled = false
+  $('go').disabled = $('sprint').disabled = false
   const controls = state.mission
     ? (state.mission.final ? 'Зачёт' : 'Цель') + ': ' + objective(state).text
     : matchMedia('(pointer:coarse)').matches
@@ -115,8 +119,11 @@ function reset() {
   drag = null
 }
 $('go').onclick = run
+$('sprint').onclick = app.openSprint
 app.attach({
   load,
+  run,
+  device,
   focus: reset,
   ghostControl: () => (reference && !calm.matches ? showGhost : null),
   toggleGhost: () => (showGhost = !showGhost),
@@ -194,7 +201,7 @@ function update() {
       Array.from(lanes.children).forEach((el, i) => el.classList.toggle('target', i === gate.lane))
     }
   }
-  dash.count(objective(s).text)
+  dash.count(sprint ? 'Цель ' + sprint.target / 1000 + ' с' : objective(s).text)
   if (gate) {
     dash.distance(Math.ceil(gate.d - s.d) + ' м')
     // Центры четырёх полос лежат в координатах дороги от −0,72 до 0,72.
@@ -232,10 +239,13 @@ function replayHud() {
   dash.splitPace(delta < -4 ? 'ahead' : delta > 4 ? 'behind' : 'even')
   dash.split(count ? `${count * 25}% · ${timeGap(delta)}` : 'Личный рекорд · ' + lapTime(reference.splits[3]))
 }
-function finishReplay() {
+function currentLap() {
   if (!recorder || !app.active || document.hidden || document.prerendering || app.replayScope !== scope)
     return null
-  const replay = recorder.result()
+  return recorder.result()
+}
+function finishReplay() {
+  const replay = currentLap()
   if (!replay) return null
   const saved = saveBest(device, scope, replay)
   if (!saved && !reference) return null
@@ -278,7 +288,9 @@ function frame(now) {
       app.driveSound(state, inputs.brake)
     }
     update()
-    if (state.result) {
+    if (state.result && sprint) {
+      app.finishSprint(state.result, state.elapsed, currentLap())
+    } else if (state.result) {
       const contract = objective(state)
       const summary = state.mission ? contract.text : 'Арки ' + state.cleared + '/' + state.gates.length
       app.finish(state.result.stars, state.result.text + ' · ' + summary, contract.achieved, finishReplay())

@@ -28,7 +28,15 @@
       <section id="splash">
         <h1>Неоновый<br /><span>заезд</span></h1>
         <div class="launch">
-          <button id="go" class="primary" disabled>Старт <span>❯❯</span></button>
+          <div class="start-actions">
+            <button id="go" class="primary" disabled>Старт <span>❯❯</span></button>
+            <button id="sprint" aria-label="Кубок «Три огня»" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M6 3h12v5c0 9-12 9-12 0ZM6 5H2c0 4 2 6 5 6m11-6h4c0 4-2 6-5 6m-5 4v5m-5 1h10" />
+              </svg>
+              Кубок ×3
+            </button>
+          </div>
           <p id="controls"></p>
         </div>
       </section>

@@ -27,6 +27,7 @@ test('the original event motifs are distinct', () => {
     'contact',
     'sector',
     'ahead',
+    'sprint',
     'win',
     'loss',
   ]
@@ -124,6 +125,15 @@ test('controller is gesture-gated, switches buses independently and cleans up te
   assert.ok(tails.every((n) => n.onended))
   for (const n of tails) n.onended()
   assert.equal(ctx.state, 'suspended')
+  const before = ctx.started.length
+  audio.sync('result', { ...enabled, soundEffects: false })
+  audio.cue('sprint')
+  await settle()
+  assert.equal(ctx.started.length, before)
+  audio.sync('result', enabled)
+  audio.cue('sprint')
+  await settle()
+  assert.equal(ctx.started.length - before, tonePlan('sprint').length)
   assert.equal(created, 1)
 })
 

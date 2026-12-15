@@ -3,6 +3,8 @@ import { connect, storage } from './platform.js'
 import { contract, win, LEVELS, chapter, chapterRange } from './campaign.js'
 import { replayScope } from './replay.js'
 import { raceAudio } from './audio.js'
+import { sprintCup, stages as sprintStages } from './sprint.js'
+import { sprintPanel } from './sprint-panel.js'
 export const $ = (id) => document.getElementById(id)
 export function label(id, value) {
   const el = $(id)
@@ -19,6 +21,8 @@ export async function session(options) {
   let store,
     sdk,
     game,
+    cup,
+    leg = -1,
     finished = false,
     pending = false,
     started = false,
@@ -36,6 +40,12 @@ export async function session(options) {
       // Тестовые кабинеты, Vite и конфликт профиля не создают личных рекордов.
       return replayScope(sdk, import.meta.env.DEV)
     },
+    get sprint() {
+      if (leg < 0) return null
+      return { ...sprintStages[leg], index: leg, ghost: (best) => cup.ghost(leg, best) }
+    },
+    openSprint,
+    finishSprint,
     get effect() {
       return !!sdk.effect && !store.state.hideEffect
     },
@@ -98,7 +108,8 @@ export async function session(options) {
     audio.reset()
     if (!restore) api.data.run = null
     sync()
-    game.load(api.data.level, restore ? api.data.run : null)
+    if (leg >= 0) game.load(sprintStages[leg].level)
+    else game.load(api.data.level, restore ? api.data.run : null)
     if (!restore) api.save(true)
     sync()
   }
@@ -123,6 +134,48 @@ export async function session(options) {
     modal.close()
     resultSound = false
     sync()
+  }
+  function openSprint() {
+    if (started || finished || pending || root.inert) return
+    if (!cup || cup.scope !== api.replayScope) cup = sprintCup(game.device, api.replayScope)
+    sprintBoard()
+  }
+  function driveSprint(index) {
+    leg = index
+    // Не меняем уровень кампании, не сбрасываем сохранение и не платим за финиши.
+    load(true)
+    game.run()
+  }
+  function leaveSprint() {
+    leg = -1
+    load(true)
+  }
+  function sprintBoard(last = null) {
+    const panel = sprintPanel(cup, last, driveSprint, leaveSprint, button)
+    show(
+      'Кубок «Три огня»',
+      panel.content,
+      panel.handlers,
+      leaveSprint,
+      last ? (last.failed ? 'loss' : 'sprint') : null
+    )
+    modal.querySelector('[data-act=drive]').focus({ preventScroll: true })
+  }
+  function finishSprint(result, elapsed, lap) {
+    if (finished || leg < 0) return
+    finished = true
+    if (api.replayScope !== cup.scope) {
+      show(
+        'Профиль изменился',
+        '<p>Попытка не записана.</p>' + button('leave', 'В кампанию', 'primary'),
+        { leave: leaveSprint },
+        leaveSprint
+      )
+      return
+    }
+    sprintBoard(
+      result.stars ? { index: leg, ms: cup.finish(leg, elapsed, lap) } : { index: leg, failed: result.text }
+    )
   }
   function finish(stars, summary, achieved = false, replay = null) {
     if (finished) return
@@ -309,6 +362,32 @@ export async function session(options) {
   }
   function menu(message = '') {
     if (!game || finished || pending) return
+    const ghost = game.ghostControl()
+    const ghostButton = ghost == null ? '' : button('ghost', ghost ? 'Скрыть призрак' : 'Показать призрак')
+    function toggleGhost() {
+      game.toggleGhost()
+      menu()
+      modal.querySelector('[data-act=ghost]')?.focus()
+    }
+    if (leg >= 0) {
+      show(
+        'Пауза · Кубок ' + (leg + 1) + '/3',
+        button('play', 'Продолжить', 'primary') +
+          button('restart', 'Повторить заезд') +
+          ghostButton +
+          button('audio', 'Музыка и эффекты') +
+          button('leave', 'Выйти в кампанию'),
+        {
+          play: resume,
+          restart: () => driveSprint(leg),
+          ghost: toggleGhost,
+          audio: () => audioMenu(),
+          leave: leaveSprint,
+        },
+        resume
+      )
+      return
+    }
     const who = sdk.service
       ? sdk.service + ' · ' + (sdk.authorized ? sdk.name || 'Вход выполнен' : 'Гость')
       : 'Прогресс на этом устройстве'
@@ -318,13 +397,13 @@ export async function session(options) {
       : sdk.profile && !sdk.name
         ? button('profile', 'Показать имя из профиля')
         : ''
-    const ghost = game.ghostControl()
     show(
       options.title,
       button('play', started ? 'Продолжить' : 'К игре', 'primary') +
+        (started ? '' : button('sprint', 'Кубок «Три огня»')) +
         button('map', options.map) +
         button('restart', 'Начать заново') +
-        (ghost == null ? '' : button('ghost', ghost ? 'Скрыть призрак' : 'Показать призрак')) +
+        ghostButton +
         button('shop', options.shop) +
         button('help', 'Как играть') +
         button('sound', api.data.sound ? 'Звук включён' : 'Звук выключен') +
@@ -332,13 +411,10 @@ export async function session(options) {
         `<p id="who"></p>${auth}<p role="status">${message}</p>`,
       {
         play: resume,
+        sprint: openSprint,
         map: () => stages(),
         restart: () => load(),
-        ghost: () => {
-          game.toggleGhost()
-          menu()
-          modal.querySelector('[data-act=ghost]')?.focus()
-        },
+        ghost: toggleGhost,
         shop: () => shop(),
         sound: () => {
           mute()

@@ -84,10 +84,10 @@ function valid(entry) {
   return true
 }
 
-function load(store) {
+function load(store, key) {
   let raw
   try {
-    raw = store?.getItem(REPLAY_KEY)
+    raw = store?.getItem(key)
   } catch {
     return null
   }
@@ -118,21 +118,21 @@ function matches(entry, scope, track) {
   )
 }
 
-export function personalBest(store, scope, track) {
-  return scopeOk(scope) ? (load(store)?.find((entry) => matches(entry, scope, track)) ?? null) : null
+export function personalBest(store, scope, track, key = REPLAY_KEY) {
+  return scopeOk(scope) ? (load(store, key)?.find((entry) => matches(entry, scope, track)) ?? null) : null
 }
 
-export function saveBest(store, scope, replay) {
+export function saveBest(store, scope, replay, key = REPLAY_KEY) {
   const entry = { ...replay, scope }
   if (!store || !valid(entry)) return false
-  const entries = load(store)
+  const entries = load(store, key)
   if (!entries || entries.some((other) => matches(other, scope, entry) && other.ticks <= entry.ticks))
     return false
   const recent = entries.filter((other) => other.scope !== scope || other.level !== entry.level)
   try {
     const raw = JSON.stringify([entry, ...recent.slice(0, REPLAY_LIMIT - 1)])
     if (raw.length > MAX_CHARS) return false
-    store.setItem(REPLAY_KEY, raw)
+    store.setItem(key, raw)
     return true
   } catch {
     return false

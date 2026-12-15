@@ -28,7 +28,7 @@ async function check(p, insets) {
     for (const [side, n] of Object.entries(bounds))
       if (document.documentElement.style.getPropertyValue('--inset-' + side) !== n + 'px') errors.push(side)
     for (const el of document.querySelectorAll(
-      '#menu, .clock, #go, #controls, #left, #right, #nitro, dialog[open]'
+      '#menu, .clock, #go, #sprint, #controls, #left, #right, #nitro, dialog[open]'
     )) {
       const r = el.getBoundingClientRect()
       if (
