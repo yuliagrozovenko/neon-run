@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { enginePlan, raceAudio, rhythmPlan, tonePlan } from '../src/audio.js'
+import { enginePlan, raceAudio, tonePlan } from '../src/audio.js'
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 test('engine gains and filtering follow speed, nitro, braking and different districts', () => {
@@ -15,12 +15,7 @@ test('engine gains and filtering follow speed, nitro, braking and different dist
   assert.equal(new Set([1, 17, 33].map((n) => enginePlan(n, 54, 60, false, false).grain)).size, 3)
 })
 
-test('the score has different motifs and urgency; event patterns are original and distinct', () => {
-  const s = { level: 1, elapsed: 0.3, limit: 25, boost: false }
-  const calm = rhythmPlan(s)
-  assert.equal(rhythmPlan(s, calm.count), null)
-  assert.notDeepEqual(rhythmPlan({ ...s, limit: 4 }).notes, calm.notes)
-  assert.notDeepEqual(rhythmPlan({ ...s, level: 17 }).notes, calm.notes)
+test('the original event motifs are distinct', () => {
   const names = [
     'start',
     'time',
@@ -93,7 +88,7 @@ test('controller is gesture-gated, switches buses independently and cleans up te
   const ctx = fakeContext()
   let created = 0
   const audio = raceAudio(() => (++created, ctx))
-  const s = { level: 1, v: 50, max: 60, elapsed: 0.26, limit: 30 }
+  const s = { level: 1, v: 50, max: 60, elapsed: 0, limit: 30 }
   const enabled = { sound: true }
   audio.sync('race', enabled)
   audio.cue('start')
@@ -117,7 +112,7 @@ test('controller is gesture-gated, switches buses independently and cleans up te
   audio.sync('race', { ...enabled, soundEffects: false })
   await settle()
   const music = ctx.started.length
-  audio.drive({ ...s, elapsed: 2.3 }, false)
+  audio.drive({ ...s, elapsed: 1.94 }, false)
   assert.ok(ctx.started.length > music)
   assert.ok(ctx.started.slice(music).every((n) => !n.loop))
   audio.sync('race', { ...enabled, sound: false })
@@ -151,7 +146,7 @@ test('a late native resume cannot overtake suspend, nor play while a new transit
   }
   const audio = raceAudio(() => ctx)
   const enabled = { sound: true }
-  const s = { level: 1, elapsed: 0.3, limit: 28, v: 19, max: 58, boost: false }
+  const s = { level: 1, elapsed: 0, limit: 28, v: 19, max: 58, boost: false }
   audio.sync('race', enabled)
   audio.gesture()
   audio.sync('off', enabled)
@@ -171,4 +166,27 @@ test('a late native resume cannot overtake suspend, nor play while a new transit
   await settle()
   audio.drive(s, false)
   assert.ok(ctx.started.length > 3)
+})
+
+test('switching maps discards the old sources, and the original map restarts on the same opening', async () => {
+  const ctx = fakeContext()
+  const audio = raceAudio(() => ctx)
+  audio.sync('race', { sound: true, soundEffects: false })
+  audio.gesture()
+  await settle()
+  const playOnce = (level) => {
+    const from = ctx.started.length
+    for (let i = 0; i < 13; i++)
+      audio.drive({ level, elapsed: i * 0.093, limit: 27, v: 21, max: 54, boost: false }, false)
+    return ctx.started.slice(from)
+  }
+  const sig = (list) => list.map((n) => [n.kind, n.type, n.frequency.value])
+  const first = playOnce(1)
+  audio.reset()
+  assert.ok(first.every((n) => n.stopped))
+  const second = playOnce(2)
+  assert.notDeepEqual(sig(second), sig(first))
+  audio.reset()
+  assert.ok(second.every((n) => n.stopped))
+  assert.deepEqual(sig(playOnce(1)), sig(first))
 })

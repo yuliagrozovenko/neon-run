@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { fresh } from '../src/campaign.js'
+import { installAudioFixture } from './audio-fixture.mjs'
 
 async function monitor(p) {
   await p.evaluate(() => {
@@ -105,11 +105,10 @@ async function rapidResume(p) {
 }
 
 async function measurePCM(p) {
-  const code = await readFile('src/audio.js', 'utf8')
-  const values = await p.evaluate(async (source) => {
-    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
-    const { enginePlan, motorVoice, noiseBuffer, renderVoice, tonePlan } = await import(url)
-    URL.revokeObjectURL(url)
+  await installAudioFixture(p)
+  const values = await p.evaluate(async () => {
+    const { enginePlan, motorVoice, noiseBuffer, renderScore, renderVoice, tonePlan } =
+      await window.audioFixture()
     async function pcm(apply) {
       const ctx = new OfflineAudioContext(1, 24_000, 24_000)
       const noise = noiseBuffer(ctx)
@@ -143,14 +142,47 @@ async function measurePCM(p) {
           motorVoice(ctx, ctx.destination, noise, enginePlan(level, speed, 60, enhanced, false))
         )
       )
-    return { tones, motor }
-  }, code)
+    const scores = []
+    let reference = null
+    for (const level of [1, 2, 241, 500, 1]) {
+      const samples = await renderScore(level, 6)
+      let sum = 0,
+        peak = 0,
+        changes = 0,
+        delta = 0,
+        maxError = 0
+      for (let i = 0; i < samples.length; i++) {
+        sum += samples[i] ** 2
+        peak = Math.max(peak, Math.abs(samples[i]))
+        if (i > 0 && samples[i] > 0 !== samples[i - 1] > 0) changes++
+        if (reference) {
+          const error = samples[i] - reference[i]
+          delta += error * error
+          maxError = Math.max(maxError, Math.abs(error))
+        }
+      }
+      reference ??= samples
+      scores.push({
+        level,
+        rms: Math.sqrt(sum / samples.length),
+        peak,
+        changes,
+        difference: Math.sqrt(delta / samples.length),
+        maxError,
+      })
+    }
+    return { tones, motor, scores }
+  })
   const rms = values.motor.map((x) => x.rms)
   assert.ok(rms[0] > 0 && rms[1] > rms[0] && rms[2] > rms[1])
   assert.equal(new Set(values.motor.map((x) => x.zero)).size, 5)
   const tones = Object.values(values.tones)
   assert.ok(tones.every((x) => x.peak > 0.04 && x.peak < 0.6))
   assert.equal(new Set(tones.map((x) => x.zero)).size, tones.length)
+  assert.ok(values.scores.every((s) => s.rms > 0.015 && s.peak > 0.07 && s.peak < 0.4 && s.changes > 1000))
+  assert.ok(values.scores.slice(1, 4).every((s) => s.difference > 0.016))
+  // Порядок сложения float-каналов в DSP может менять младшие биты, не меняя партитуру.
+  assert.ok(values.scores[4].maxError < 0.00001)
   console.log(
     'Offline PCM motor idle/cruise/boost RMS:',
     rms
@@ -158,6 +190,7 @@ async function measurePCM(p) {
       .map((x) => x.toFixed(5))
       .join(' / ')
   )
+  console.log('Original score PCM differs on courses 1, 2, 241, 500; replay error < 1/100000')
 }
 
 export async function checkAudio(open) {

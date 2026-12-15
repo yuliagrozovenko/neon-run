@@ -1,8 +1,10 @@
+import { scoreCache } from './score.js'
+
 // Оригинальный синтез. Все события берут время из заезда, а звук не управляет физикой.
 const themes = [
-  { engine: 'triangle', grain: 'sawtooth', base: 46, range: 95, step: 0.249, roots: [38, 41, 36, 43] },
-  { engine: 'sine', grain: 'triangle', base: 65, range: 126, step: 0.221, roots: [43, 41, 34, 39] },
-  { engine: 'triangle', grain: 'square', base: 35, range: 83, step: 0.276, roots: [35, 38, 33, 40] },
+  { engine: 'triangle', grain: 'sawtooth', base: 46, range: 95 },
+  { engine: 'sine', grain: 'triangle', base: 65, range: 126 },
+  { engine: 'triangle', grain: 'square', base: 35, range: 83 },
 ]
 const hz = (note) => 440 * 2 ** ((note - 69) / 12)
 const clip = (n, low, high) => Math.max(low, Math.min(high, n))
@@ -44,23 +46,6 @@ export function enginePlan(level, speed, max, boost, brake) {
   }
 }
 
-export function rhythmPlan({ level, elapsed, boost, limit }, previous = -1) {
-  const tone = themeFor(level)
-  const count = Math.floor(elapsed / tone.step)
-  if (count === previous) return null
-  const index = count % 8
-  const root = tone.roots[Math.floor(count / 8) % tone.roots.length]
-  const hot = boost || limit - elapsed < 5
-  const notes = []
-  if ([0, 3, 5, 6].includes(index))
-    notes.push(voice('triangle', hz(root + [0, 7, 0, 12, 0, 7, 10, 0][index]), hz(root + 4), 0.17, 0.044))
-  if (index === 0 || (hot && index === 4)) notes.push(voice('sine', 111, 43, 0.17, hot ? 0.077 : 0.05))
-  if (index === 2 || index === 6) notes.push(voice('noise', 1400, 900, 0.105, 0.035))
-  if (index % 2 !== 0 || hot) notes.push(voice('noise', 7000, 5000, 0.045, hot ? 0.038 : 0.022))
-  if (index === 1 || index === (hot ? 7 : 5)) notes.push(bell(root + 26 + index, 0.026))
-  return { count, notes }
-}
-
 export function noiseBuffer(ctx) {
   const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.38), ctx.sampleRate)
   const samples = buffer.getChannelData(0)
@@ -93,7 +78,14 @@ export function renderVoice(ctx, out, noise, note, onEnd = () => {}) {
   pitch.exponentialRampToValueAtTime(note.last, now + note.length)
   amp.connect(out)
   amp.gain.setValueAtTime(0.0001, now)
-  amp.gain.linearRampToValueAtTime(note.gain, now + 0.009)
+  // У синтезатора есть тело ноты, а не только атака. Короткие эффекты и ударные сохраняют прежний спад.
+  const musicNote = note.role === 'lead' || note.role === 'bass' || note.role === 'pad'
+  const attack = note.role === 'pad' ? Math.min(0.042, note.length * 0.2) : 0.009
+  amp.gain.linearRampToValueAtTime(note.gain, now + attack)
+  if (musicNote) {
+    amp.gain.linearRampToValueAtTime(note.gain * 0.59, now + note.length * 0.48)
+    amp.gain.linearRampToValueAtTime(note.gain * 0.43, now + note.length * 0.72)
+  }
   amp.gain.exponentialRampToValueAtTime(0.0001, now + note.length)
   const disconnect = () => {
     source.onended = null
@@ -159,7 +151,9 @@ export function motorVoice(ctx, output, noise, initial) {
 }
 
 export function raceAudio(makeContext = () => new AudioContext()) {
+  const songFor = scoreCache()
   let ctx, noise, gain, musicBus, fxBus, motor
+  let score
   let mode = 'off',
     seen = false,
     awake = false,
@@ -315,10 +309,15 @@ export function raceAudio(makeContext = () => new AudioContext()) {
         motorBoost = state.boost
       }
       if (music) {
-        const beat = rhythmPlan(state, lastBeat)
-        if (beat) {
-          lastBeat = beat.count
-          play('music', beat.notes)
+        if (score?.level !== state.level) {
+          score = songFor(state.level)
+          lastBeat = -1
+        }
+        const tick = Math.floor(state.elapsed * score.rate + 1e-8)
+        if (tick !== lastBeat) {
+          lastBeat = tick
+          const beat = score.slots[tick % score.slots.length]
+          play('music', state.boost || state.limit - state.elapsed < 5 ? beat.surge : beat.notes)
         }
       }
     },
