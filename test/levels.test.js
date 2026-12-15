@@ -84,5 +84,63 @@ test('gates count once, award distinct bonuses and do not require a purchase', (
     const r = race(level)
     assert.ok(r.gates.length > r.goal)
     assert.ok(r.gates.every((g, i) => g.d < r.length && (!i || g.d - r.gates[i - 1].d > 160)))
+    assert.ok(r.gates.every((g) => g.start > 0 && g.d - g.start === 36 + 4 * Math.floor((level - 1) / 16)))
+  }
+})
+
+test('a full corridor adds half a second once, on top of each kind of gate', () => {
+  for (const [level, index, type] of [
+    [1, 0, 0],
+    [4, 0, 1],
+    [5, 2, 2],
+    [160, 0, 0],
+  ]) {
+    const s = race(level)
+    const gate = s.gates[index]
+    assert.equal(gate.type, type)
+    const limit = s.limit
+    s.traffic = []
+    s.gates = [gate]
+    s.x = lanes[gate.lane]
+    s.d = gate.start - 0.1
+    s.v = s.max
+    s.energy = 20
+    s.health = 2
+    const events = []
+    for (let i = 0; i < 110; i++) {
+      const steer = clamp((lanes[gate.lane] - s.x) * 15, -1, 1)
+      step(s, { steer }, 1 / 90, (...e) => events.push(e))
+      if (i === 0) {
+        assert.equal(gate.linked, true)
+        assert.equal(s.limit, limit)
+      }
+    }
+    assert.deepEqual(events, [['gate', type, true]])
+    assert.equal(s.cleared, 1)
+    assert.equal(s.limit, limit + (type === 0 ? 1.5 : 0.5))
+    assert.equal(s.energy, type === 1 ? 46 : 20)
+    assert.equal(s.health, type === 2 ? 3 : 2)
+  }
+})
+
+test('entering late or leaving a corridor keeps the regular gate and streak, not the extra time', () => {
+  for (const gap of [0, 25, 59]) {
+    const s = race(1)
+    const gate = s.gates[0]
+    const limit = s.limit
+    s.traffic = []
+    s.streak = 1
+    s.d = gate.start - 0.1
+    s.v = s.max
+    const events = []
+    for (let i = 0; i < 65; i++) {
+      s.x = lanes[gate.lane] + (i === gap ? 0.25 : 0)
+      step(s, {}, 1 / 90, (...e) => events.push(e))
+    }
+    assert.deepEqual(events, [['gate', 0, false]])
+    assert.equal(s.limit, limit + 1)
+    assert.equal(s.streak, 2)
+    assert.equal(s.energy, 75)
+    assert.equal(s.pulse, null)
   }
 })

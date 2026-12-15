@@ -1,4 +1,4 @@
-import { LEVELS, clamp, random } from './campaign.js'
+import { LEVELS, chapter, clamp, random } from './campaign.js'
 export const chapters = [
   'Неон-Сити',
   'Сектор Дельта',
@@ -12,6 +12,7 @@ export const chapters = [
   'Последний луч',
 ]
 export const lanes = [-0.72, -0.24, 0.24, 0.72]
+export const corridorHalf = 0.22
 export function race(level) {
   const rand = random(4800 + level)
   const rank = (level - 1) / (LEVELS - 1)
@@ -34,12 +35,17 @@ export function race(level) {
   const path = random(35111 + level)
   const segments = 3 + Math.floor(rank * 3)
   const mode = level < 4 ? 0 : (level + Math.floor(level / 16)) % 3
-  const gates = Array.from({ length: segments }, (_, i) => ({
-    d: Math.round((length * (i + 1)) / (segments + 1)),
-    lane: level <= 2 ? (i % 2) + 1 : Math.floor(path() * 4),
-    type: mode === 2 ? i % 3 : mode,
-    done: false,
-  }))
+  const corridor = 36 + 4 * chapter(level)
+  const gates = Array.from({ length: segments }, (_, i) => {
+    const d = Math.round((length * (i + 1)) / (segments + 1))
+    return {
+      d,
+      start: d - corridor,
+      lane: level <= 2 ? (i % 2) + 1 : Math.floor(path() * 4),
+      type: mode === 2 ? i % 3 : mode,
+      done: false,
+    }
+  })
   return {
     level,
     mode,
@@ -49,6 +55,7 @@ export function race(level) {
     weather: level < 3 ? 0 : Math.floor(path() * 3),
     streak: 0,
     trail: 0,
+    pulse: null,
     length,
     max,
     limit,
@@ -87,24 +94,32 @@ export function step(s, input, dt, emit = () => {}) {
   s.lean += (steer - s.lean) * Math.min(1, dt * 12)
   s.x = clamp(s.x + (steer * 1.65 - ((curve(s, s.d) * s.v) / s.max) * 0.64) * dt, -0.93, 0.93)
   if (Math.abs(s.x) > 0.88) s.v = Math.min(s.v, s.max * 0.72)
+  const previous = s.d
   s.d += s.v * dt
   s.progress = Math.min(1, s.d / s.length)
   s.trail = Math.max(0, s.trail - dt)
   for (const gate of s.gates) {
-    if (gate.done || s.d < gate.d) continue
+    if (gate.done || s.d < gate.start) continue
+    const dx = Math.abs(s.x - lanes[gate.lane])
+    // Въезд с середины и повторный въезд не возвращают бонус, но сама арка остаётся доступной.
+    gate.linked ??= previous <= gate.start
+    if (dx > corridorHalf) gate.linked = false
+    if (s.d < gate.d) continue
     gate.done = true
-    if (Math.abs(s.x - lanes[gate.lane]) > 0.28) {
+    if (dx > 0.28) {
       s.streak = 0
       continue
     }
     s.streak++
     s.cleared++
     s.trail = 0.6
+    s.pulse = gate.linked ? gate.type : null
+    if (gate.linked) s.limit += 0.5
     if (gate.type === 0) s.limit += 1
     else if (gate.type === 1) s.energy = Math.min(100, s.energy + 26)
     else s.health = Math.min(4, s.health + 1)
     if (s.streak >= 2) s.energy = Math.min(100, s.energy + 10)
-    emit('gate', gate.type)
+    emit('gate', gate.type, !!gate.linked)
   }
   for (const t of s.traffic) {
     if (t.done) continue

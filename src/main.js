@@ -16,7 +16,7 @@ const options = {
   skinLabel: 'Цвет кузова',
   skins: ['Рубин', 'Лазурь', 'Янтарь', 'Орхидея', 'Хром'],
   colors: ['#ff153e', '#4598ff', '#ffc400', '#be43ec', '#c0ebed'],
-  help: '<p>Проходите световые арки. Четыре полоски сверху показывают, где будет следующая арка. Белый указатель под ними — ваша машина.</p><p>Золотая арка даёт секунду, голубая пополняет нитро, зелёная чинит кузов. Со второй арки подряд получайте ещё 10 нитро. Выполните цель по аркам и финишируйте ради лицензии и 20 кредитов.</p><p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p>',
+  help: '<p>Проходите световые арки. Четыре полоски сверху показывают, где будет следующая арка. Белый указатель под ними — ваша машина.</p><p>Держитесь между световыми линиями от начала коридора до арки, чтобы получить ещё 0,5 с. Если линии погасли, обычный бонус арки всё равно доступен.</p><p>Золотая арка даёт секунду, голубая пополняет нитро, зелёная чинит кузов. Со второй арки подряд получайте ещё 10 нитро. Выполните цель по аркам и финишируйте ради лицензии и 20 кредитов.</p><p>Доберитесь до финиша раньше таймера. Машина разгоняется сама. Смотрите на поворот и не прижимайтесь к краю дороги.</p><p>Рулите стрелками или A и D. На телефоне нажимайте кнопки или ведите пальцем. Для торможения нажмите S или ↓.</p><p>Голубые стрелки пополняют нитро. Удерживайте пробел или кнопку ускорения. Дополнительные звёзды дают за целую машину и запас в три секунды.</p>',
 }
 const [app, draw] = await Promise.all([session(options), scene($('scene'))])
 let lastDraw = 0,
@@ -93,13 +93,16 @@ canvas.onpointermove = (e) => {
   if (drag?.id === e.pointerId) drag.dir = clamp((e.clientX - drag.x) / 55, -1, 1)
 }
 canvas.onlostpointercapture = () => (drag = null)
-function emit(type, gain) {
+function emit(type, gain, linked) {
   if (type === 'gate') {
-    $('note').textContent =
-      ['Время +1 с', 'Нитро', 'Ремонт'][gain] + (state.streak > 1 ? ' · Серия ×' + state.streak : '')
+    const rewards = linked
+      ? ['Время +1,5 с', 'Нитро · +0,5 с', 'Ремонт · +0,5 с']
+      : ['Время +1 с', 'Нитро', 'Ремонт']
+    $('note').textContent = rewards[gain] + (state.streak > 1 ? ' · Серия ×' + state.streak : '')
     textUntil = state.elapsed + 0.86
     app.beep(76, 0.12, 'triangle')
     app.beep(83, 0.22, 'sine', 0.05, 0.08)
+    if (linked) app.beep(88, 0.26, 'sine', 0.04, 0.16)
     return
   }
   const hit = type === 'hit'
@@ -112,6 +115,7 @@ function update() {
   const gate = s.gates.find((g) => !g.done)
   if (gate !== shownGate) {
     shownGate = gate
+    $('gate-info').style.removeProperty('--charge')
     label('gate-count', 'Арки ' + s.cleared + '/' + s.goal)
     $('gate-info').dataset.type = gate?.type ?? 'end'
     if (gate) {
@@ -125,6 +129,10 @@ function update() {
     label('gate-distance', Math.ceil(gate.d - s.d) + ' м')
     // Центры четырёх полос лежат в координатах дороги от −0,72 до 0,72.
     $('gate-lanes').style.setProperty('--driver', (50 + (s.x / 0.96) * 50).toFixed(1) + '%')
+    if (gate.linked !== undefined) {
+      const charge = gate.linked ? (s.d - gate.start) / (gate.d - gate.start) : 0
+      $('gate-info').style.setProperty('--charge', (charge * 100).toFixed(1) + '%')
+    }
   }
   label('speed', Math.round(s.v * 3.6))
   label('meters', Math.ceil(Math.max(0, s.length - s.d)) + ' м')
@@ -139,7 +147,10 @@ function update() {
       (_, i) => `<span class="${i < s.health ? '' : 'empty'}"></span>`
     ).join('')
   }
-  if (textUntil < s.elapsed) $('note').textContent = ''
+  if (textUntil < s.elapsed) {
+    const approach = gate && gate.start - s.d < 85 && gate.linked !== false
+    label('note', approach ? 'Удержите полосу · +0,5 с' : '')
+  }
 }
 function frame(now) {
   const dt = Math.min(0.09, (now - last) / 1000)

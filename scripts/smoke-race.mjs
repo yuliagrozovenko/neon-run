@@ -69,7 +69,7 @@ async function sceneHash(p) {
   })
 }
 
-async function checkMotion(p, boosting) {
+async function checkMotion(p, effect) {
   // Меню останавливает физику, но фон продолжает перерисовываться каждые 150 мс.
   await p.click('#menu')
   await p.clock.fastForward(170)
@@ -78,15 +78,41 @@ async function checkMotion(p, boosting) {
     await p.clock.fastForward(170)
     assert.deepEqual(await sceneHash(p), frame, 'Лишнее движение при системном ограничении')
   }
-  if (boosting) {
+  if (effect) {
     await p.emulateMedia({ reducedMotion: 'no-preference' })
     await p.clock.fastForward(170)
-    assert.notDeepEqual(await sceneHash(p), frame, 'Нет эффекта ускорения')
+    assert.notDeepEqual(await sceneHash(p), frame, 'Нет эффекта: ' + effect)
   }
   await p.click('[data-act=play]')
 }
 
+async function checkCorridor(open) {
+  const p = await open('web', {
+    viewport: { width: 320, height: 568 },
+    seed: { ...fresh(), sound: false },
+    clock: true,
+  })
+  await p.tap('#go')
+  await p.keyboard.down('ArrowLeft')
+  for (let i = 0; i < 4; i++) await p.clock.fastForward(80)
+  await p.keyboard.up('ArrowLeft')
+  for (let i = 0; i < 70; i++) await p.clock.fastForward(80)
+  const charge = () => p.locator('#gate-info').evaluate((el) => el.style.getPropertyValue('--charge'))
+  assert.ok(parseFloat(await charge()) > 0)
+  assert.equal(await p.textContent('#note'), 'Удержите полосу · +0,5 с')
+  await checkLayout(p, 1)
+  const before = parseFloat(await p.textContent('#timer'))
+  for (let i = 0; i < 7; i++) await p.clock.fastForward(80)
+  assert.equal(await p.textContent('#gate-count'), 'Арки 1/1')
+  assert.equal(await p.textContent('#note'), 'Время +1,5 с')
+  assert.ok(parseFloat(await p.textContent('#timer')) > before + 0.8)
+  assert.equal(await charge(), '')
+  await checkMotion(p, 'кольцо коридора')
+  await p.close()
+}
+
 export async function checkRace(open) {
+  await checkCorridor(open)
   for (const level of [1, 80, 160]) {
     const p = await open('web', {
       viewport: { width: 320, height: 568 },
@@ -117,7 +143,7 @@ export async function checkRace(open) {
           .locator('#gate-lanes')
           .evaluate((el) => parseFloat(el.style.getPropertyValue('--driver')) < 50)
       )
-      await checkMotion(p, true)
+      await checkMotion(p, 'ускорение')
     }
     if (level === 160) {
       // На последней трассе без руля первый контакт происходит около 3,52 с.
@@ -133,5 +159,5 @@ export async function checkRace(open) {
     }
     await p.close()
   }
-  console.log('Start screen, race HUD, gate cues and reduced motion OK')
+  console.log('Start screen, race HUD, gate cues, corridor bonus and reduced motion OK')
 }

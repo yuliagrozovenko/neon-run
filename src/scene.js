@@ -1,7 +1,9 @@
 import { chapter } from './campaign.js'
 import skyURL from './art/city.webp'
 import carURL from './art/car.webp'
-import { curve, lanes } from './game.js'
+import { corridorHalf, curve, lanes } from './game.js'
+
+const gateColors = ['#ffce55', '#62edff', '#78ff93']
 
 // Свет затухает вдоль плавного нижнего края, а не обрывается на границах столбцов.
 // Текстура строится один раз при включении эффекта, независимо от размеров окна.
@@ -129,6 +131,45 @@ export async function scene(canvas) {
       polygon('#7effff', -14, y + 3, 0, y, 14, y + 3, 14, y + 6, 0, y + 3, -14, y + 6)
     ctx.restore()
   }
+  function corridor(gate, s, project) {
+    const color = gateColors[gate.type]
+    const lane = lanes[gate.lane]
+    const from = Math.max(gate.start, s.d)
+    ctx.save()
+    // Участки по 6 м повторяют изгиб дороги. Волна движется по времени заезда и замирает на паузе.
+    let a = project(gate.d - s.d)
+    for (let d = gate.d; d > from; d -= 6) {
+      const b = project(Math.max(from, d - 6) - s.d)
+      quad(a, b, lane - corridorHalf, lane + corridorHalf, color + '29')
+      ctx.globalAlpha = reduced.matches ? 0.85 : 0.7 + 0.3 * Math.cos((gate.d - d) * 0.27 + s.elapsed * 6)
+      for (const edge of [lane - corridorHalf, lane + corridorHalf]) {
+        quad(a, b, edge - 0.025, edge + 0.025, color + '60')
+        quad(a, b, edge - 0.01, edge + 0.01, color)
+      }
+      ctx.globalAlpha = 1
+      a = b
+    }
+    if (!gate.linked) {
+      const x = a.x + lane * a.r
+      const w = a.r * corridorHalf
+      polygon(
+        color,
+        x - w,
+        a.y,
+        x,
+        a.y - w * 0.3,
+        x + w,
+        a.y,
+        x + w,
+        a.y + w * 0.1,
+        x,
+        a.y - w * 0.2,
+        x - w,
+        a.y + w * 0.1
+      )
+    }
+    ctx.restore()
+  }
   function drawCar(x, y, width, index, boost = false, lean = 0) {
     ctx.save()
     ctx.translate(x, y)
@@ -253,13 +294,14 @@ export async function scene(canvas) {
     for (const g of s.gates) {
       const z = g.d - s.d
       if (g.done || z > 270) continue
+      if (g.linked !== false) corridor(g, s, project)
       const p = project(z)
       const width = 0.53 * p.r
       const x = p.x + lanes[g.lane] * p.r
       ctx.save()
       ctx.translate(x, p.y)
       ctx.scale(width / 100, width / 100)
-      const tone = ['#ffce55', '#62edff', '#78ff93'][g.type]
+      const tone = gateColors[g.type]
       ctx.strokeStyle = tone
       ctx.fillStyle = tone
       ctx.lineWidth = 4.3
@@ -330,6 +372,19 @@ export async function scene(canvas) {
     if (aurora || s.trail > 0) {
       const cx = w / 2 + s.x * radius * 0.35
       const size = Math.min(radius * 0.45, w * 0.35)
+      if (s.trail > 0 && s.pulse !== null && !reduced.matches) {
+        const strength = s.trail / 0.6
+        const r = size * (0.45 + 0.8 * (1 - strength * strength))
+        ctx.save()
+        ctx.strokeStyle = ctx.shadowColor = gateColors[s.pulse]
+        ctx.shadowBlur = 10
+        ctx.lineWidth = Math.max(2, size * 0.035) * strength
+        ctx.globalAlpha = strength
+        ctx.beginPath()
+        ctx.ellipse(cx, playerY - size * 0.08, r, r * 0.28, 0, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+      }
       for (const side of [-1, 1]) {
         const x = cx + side * size * 0.32
         const grad = ctx.createLinearGradient(0, playerY - 6, 0, h)
