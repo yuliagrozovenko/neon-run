@@ -2,37 +2,43 @@ import assert from 'node:assert/strict'
 import { fresh } from '../src/campaign.js'
 import { race } from '../src/game.js'
 
-async function checkLayout(p, level) {
-  for (const [width, height, top, bottom] of [
-    [320, 568, 0, 0],
-    [568, 320, 0, 0],
-    [390, 844, 0, 0],
-    [844, 390, 0, 0],
-    [360, 640, 44, 28],
-    [640, 360, 35, 18],
-  ]) {
+async function checkLayout(p, level, start = false) {
+  const viewports = start
+    ? [
+        [360, 360, 0, 0],
+        [360, 360, 44, 28],
+        [568, 320, 44, 28],
+        [640, 520, 44, 28],
+        [1280, 720, 0, 0],
+        [320, 568, 0, 0],
+      ]
+    : [
+        [320, 568, 0, 0],
+        [568, 320, 0, 0],
+        [390, 844, 0, 0],
+        [844, 390, 0, 0],
+        [360, 640, 44, 28],
+        [640, 360, 35, 18],
+      ]
+  for (const [width, height, top, bottom] of viewports) {
     await p.setViewportSize({ width, height })
     const errors = await p.evaluate(
-      async ([top, bottom]) => {
+      async ([top, bottom, start]) => {
         const root = document.documentElement
         root.style.setProperty('--inset-top', top + 'px')
         root.style.setProperty('--inset-bottom', bottom + 'px')
         await document.fonts.ready
         const boxes = new Map(),
           errors = []
-        for (const id of [
-          '#menu',
-          '.location',
-          '.time',
-          '.clock',
-          '#gate-info',
-          '#note',
-          '.speed',
-          '#nitro',
-          '.steer',
-        ]) {
+        const visible = start
+          ? ['h1', '#go', '#controls']
+          : ['#gate-info', '#note', '.speed', '#nitro', '.steer']
+        for (const id of ['#menu', '.location', '.time', '.clock', ...visible]) {
           const r = document.querySelector(id).getBoundingClientRect()
           if (!r.width && id === '#note') continue
+          if (id === '#go' && r.height < 44) errors.push('Низкая кнопка старта')
+          if (id === 'h1' && r.top < boxes.get('.time').bottom + 4)
+            errors.push('Название задевает шкалу финиша')
           if (
             !r.width ||
             !r.height ||
@@ -49,7 +55,7 @@ async function checkLayout(p, level) {
         }
         return errors
       },
-      [top, bottom]
+      [top, bottom, start]
     )
     assert.deepEqual(errors, [], level + ': ' + width + '×' + height + ' ' + errors.join(', '))
   }
@@ -87,7 +93,11 @@ export async function checkRace(open) {
       seed: { ...fresh(), level, sound: false, stars: Array(level - 1).fill(3) },
       clock: true,
     })
-    await p.tap('#go')
+    await checkLayout(p, level, true)
+    if (level === 80) await p.keyboard.press('Enter')
+    else if (level === 160) await p.keyboard.press('Space')
+    else await p.tap('#go')
+    assert.ok(await p.isVisible('#dash'), 'Не запущена трасса ' + level)
     const initial = race(level).gates[0]
     assert.equal(await p.textContent('#gate-bonus'), ['+1 с', 'Нитро', 'Ремонт'][initial.type])
     assert.equal(await p.locator('#gate-lanes > span').count(), 4)
@@ -123,5 +133,5 @@ export async function checkRace(open) {
     }
     await p.close()
   }
-  console.log('Race HUD, gate cues and reduced motion OK')
+  console.log('Start screen, race HUD, gate cues and reduced motion OK')
 }

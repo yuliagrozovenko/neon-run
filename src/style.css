@@ -94,15 +94,21 @@ em {
   background: var(--accent);
   box-shadow: 0 0 8px #2ceff6;
 }
+/* При коротком экране название не поднимается выше нижнего края шапки. */
+#splash {
+  height: 50vh;
+  padding-top: 9px;
+}
 h1 {
-  position: absolute;
+  position: sticky;
+  width: max-content;
+  margin: 0 auto;
   top: 15.5%;
-  left: 50%;
   text-transform: uppercase;
   text-align: center;
   font-size: min(10.3vw, 9.3vh);
   letter-spacing: -0.04em;
-  transform: translateX(-50%) skewX(-11deg) rotate(-3deg);
+  transform: skewX(-11deg) rotate(-3deg);
   text-shadow:
     0 0.06em #6116a8,
     0 0.09em #130b3c,
@@ -119,13 +125,15 @@ h1 span {
     0 0.11em #ff297f;
 }
 .launch {
-  bottom: 2.6vh;
+  --launch-safe: calc(var(--safe-bottom) + 6px);
+  bottom: max(2.6vh, var(--launch-safe));
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
   width: 96vw;
 }
 #go {
+  min-height: 44px;
   font: 400 clamp(20px, 3.5vh, 38px) Title;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -293,7 +301,7 @@ h1 span {
     padding: 0 1em;
   }
   .launch {
-    bottom: 5vh;
+    bottom: max(5vh, var(--launch-safe));
   }
   .launch p {
     margin-top: 2.5vh;
@@ -317,18 +325,8 @@ h1 span {
   .time small {
     display: none;
   }
-  .launch {
-    bottom: 1.2vh;
-  }
-  #go {
-    font-size: 17px;
-  }
-  .launch p {
-    margin-top: 6px;
-    font-size: 11px;
-  }
   h1 {
-    top: max(17%, calc(max(var(--inset-top, 0px), env(safe-area-inset-top)) + 48px));
+    top: 17%;
     font-size: 8.6vh;
   }
   .speed {
@@ -353,6 +351,37 @@ h1 span {
   }
   .steer button {
     height: 44px;
+  }
+}
+
+/* Оставляем машину на виду между подсказкой и кнопкой. */
+@media (max-height: 560px) and (orientation: landscape), (max-height: 440px) {
+  .launch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-direction: row-reverse;
+    width: 92vw;
+    bottom: max(4vh, var(--launch-safe));
+  }
+  .launch p {
+    max-width: 28vw;
+    margin: 0;
+    padding: 4px;
+    background: #100932b0;
+    font-size: clamp(11px, 2.4vw, 14px);
+    text-align: left;
+    text-wrap: balance;
+  }
+  #go {
+    font-size: clamp(15px, 3vw, 20px);
+    padding: 0 6px;
+    width: clamp(90px, 28vw, 170px);
+  }
+}
+@media (max-height: 440px) and (max-width: 440px) {
+  #go span {
+    display: none;
   }
 }
 
