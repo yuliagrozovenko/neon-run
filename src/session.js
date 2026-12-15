@@ -2,6 +2,7 @@ import { boutique } from './boutique.js'
 import { connect, storage } from './platform.js'
 import { contract, win, LEVELS, chapter, chapterRange } from './campaign.js'
 import { replayScope } from './replay.js'
+import { raceAudio } from './audio.js'
 export const $ = (id) => document.getElementById(id)
 export function label(id, value) {
   const el = $(id)
@@ -14,14 +15,15 @@ export function button(id, text, cls = '') {
 export async function session(options) {
   const modal = $('modal'),
     root = $('game')
-  let audio,
-    store,
+  const audio = raceAudio()
+  let store,
     sdk,
     game,
     finished = false,
     pending = false,
     started = false,
-    active = false
+    active = false,
+    resultSound = false
   const holds = new Set()
   const api = {
     get data() {
@@ -46,7 +48,8 @@ export async function session(options) {
     menu,
     stages,
     shop,
-    beep,
+    cue: audio.cue,
+    driveSound: audio.drive,
     mute,
     attach(value) {
       game = value
@@ -61,9 +64,11 @@ export async function session(options) {
     const locked = holds.size > 0
     root.inert = locked
     modal.inert = locked
-    if (locked || !api.data.sound || modal.open) audio?.suspend().catch(() => {})
-    else if (audio?.state === 'suspended') audio.resume().catch(() => {})
     const running = !locked && !modal.open && !finished && started
+    audio.sync(
+      locked || document.hidden ? 'off' : running ? 'race' : resultSound && modal.open ? 'result' : 'off',
+      api.data
+    )
     if (active === running) return
     active = running
     game.focus?.(running)
@@ -74,25 +79,10 @@ export async function session(options) {
     else holds.delete(k)
     sync()
   }
-  function beep(note = 72, duration = 0.1, wave = 'sine', volume = 0.045, delay = 0) {
-    if (!audio || !api.data.sound || audio.state !== 'running') return
-    const osc = audio.createOscillator(),
-      gain = audio.createGain(),
-      now = audio.currentTime + delay
-    osc.type = wave
-    osc.frequency.value = 440 * 2 ** ((note - 69) / 12)
-    gain.gain.setValueAtTime(0.001, now)
-    gain.gain.linearRampToValueAtTime(volume, now + 0.012)
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration)
-    osc.connect(gain).connect(audio.destination)
-    osc.start(now)
-    osc.stop(now + duration + 0.01)
-  }
   function mute() {
     api.data.sound = !api.data.sound
     api.save()
     sync()
-    beep()
     game.refresh?.()
   }
   function start() {
@@ -103,15 +93,18 @@ export async function session(options) {
   function load(restore = false) {
     modal.close()
     finished = false
+    resultSound = false
     started = !!options.immediate
+    audio.reset()
     if (!restore) api.data.run = null
     sync()
     game.load(api.data.level, restore ? api.data.run : null)
     if (!restore) api.save(true)
     sync()
   }
-  function show(title, content, handlers, back) {
+  function show(title, content, handlers, back, cue = null) {
     if (pending) return
+    resultSound = cue !== null
     modal.innerHTML = `<h2 id="modal-heading">${title}</h2>${content}`
     modal.onclick = (e) => {
       const action = e.target.closest('button')?.dataset.act
@@ -124,9 +117,11 @@ export async function session(options) {
     if (!modal.open) modal.showModal()
     modal.scrollTop = 0
     sync()
+    if (cue) audio.cue(cue)
   }
   function resume() {
     modal.close()
+    resultSound = false
     sync()
   }
   function finish(stars, summary, achieved = false, replay = null) {
@@ -149,6 +144,7 @@ export async function session(options) {
       levels: () => stages(chapter(s.level), result),
       shop: () => shop(result),
     }
+    let fanfare = stars ? 'win' : 'loss'
     function result() {
       const medals = stars
         ? `<div class="medals" aria-label="${stars} из 3">${'★'.repeat(stars)}<span>${'★'.repeat(3 - stars)}</span></div>`
@@ -171,8 +167,11 @@ export async function session(options) {
           button('again', 'Ещё раз', stars ? '' : 'primary') +
           button('levels', options.map) +
           button('shop', options.shop),
-        actions
+        actions,
+        null,
+        fanfare
       )
+      fanfare = null
     }
     result()
   }
@@ -329,6 +328,7 @@ export async function session(options) {
         button('shop', options.shop) +
         button('help', 'Как играть') +
         button('sound', api.data.sound ? 'Звук включён' : 'Звук выключен') +
+        button('audio', 'Музыка и эффекты') +
         `<p id="who"></p>${auth}<p role="status">${message}</p>`,
       {
         play: resume,
@@ -344,6 +344,7 @@ export async function session(options) {
           mute()
           menu()
         },
+        audio: () => audioMenu(),
         help: () =>
           show(
             'Как играть',
@@ -381,24 +382,54 @@ export async function session(options) {
           ? 'Профиль обновлён на другом устройстве. Перезапустите игру.'
           : who
   }
+  function audioMenu(focus = null) {
+    const data = api.data
+    const toggle = (key, action) => {
+      data[key] = data[key] === false
+      api.save()
+      audioMenu(action)
+    }
+    show(
+      'Музыка и эффекты',
+      '<p>M переключает весь звук. Двигатель относится к эффектам.</p>' +
+        button('sound', data.sound ? 'Весь звук включён' : 'Весь звук выключен') +
+        button('music', data.soundMusic === false ? 'Музыка выключена' : 'Музыка включена') +
+        button('effects', data.soundEffects === false ? 'Эффекты выключены' : 'Эффекты включены') +
+        button('back', 'Назад', 'primary'),
+      {
+        sound: () => {
+          mute()
+          audioMenu('sound')
+        },
+        music: () => toggle('soundMusic', 'music'),
+        effects: () => toggle('soundEffects', 'effects'),
+        back: menu,
+      },
+      () => menu()
+    )
+    if (focus) modal.querySelector('[data-act=' + focus + ']')?.focus()
+  }
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resultSound = false
     if (document.hidden && active && !options.immediate) menu()
     hold('visibility', document.hidden)
   })
   window.addEventListener('blur', () => {
     if (active && !options.immediate) menu()
+    else if (resultSound) {
+      resultSound = false
+      sync()
+    }
   })
   document.addEventListener('contextmenu', (e) => e.preventDefault())
-  function audioUnlock() {
-    if (!store) return
-    try {
-      audio ??= new AudioContext()
-      if (api.data.sound && !holds.size && !modal.open) audio.resume().catch(() => {})
-    } catch {}
+  function audioUnlock(e) {
+    if (e.isTrusted && !root.inert && !document.hidden) audio.gesture()
   }
   document.addEventListener('pointerdown', audioUnlock, true)
+  document.addEventListener('click', audioUnlock, true)
+  window.addEventListener('pagehide', () => audio.sync('off', api.data))
   addEventListener('keydown', (e) => {
-    audioUnlock()
+    audioUnlock(e)
     if (modal.open || !game || e.repeat || holds.size) return
     if (e.key === 'Escape' || e.code === 'KeyP') menu()
     if (e.code === 'KeyM') mute()

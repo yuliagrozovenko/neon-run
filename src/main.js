@@ -1,5 +1,5 @@
 import './style.css'
-import { $, session, label } from './session.js'
+import { $, session } from './session.js'
 import { chapters, race, step } from './game.js'
 import { scene } from './scene.js'
 import { chapter, clamp } from './campaign.js'
@@ -37,13 +37,42 @@ let lastDraw = 0,
   dtBank = 0,
   textUntil = 0,
   drag = null,
-  beat = 0,
+  sector = 0,
   scope,
   reference,
   recorder,
   showGhost = true
 const keys = new Set(),
   holds = new Map()
+// Элементы HUD остаются в DOM весь сеанс. Сохраняем последние значения без чтения разметки на каждом кадре.
+function hudField(id, apply = (el, value) => (el.textContent = value)) {
+  const el = $(id)
+  let shown
+  return (value) => {
+    if (shown === value) return
+    shown = value
+    apply(el, value)
+  }
+}
+const dash = {
+  count: hudField('gate-count'),
+  bonus: hudField('gate-bonus'),
+  distance: hudField('gate-distance'),
+  driver: hudField('gate-lanes', (el, value) => el.style.setProperty('--driver', value)),
+  charge: hudField('gate-info', (el, value) =>
+    value === null ? el.style.removeProperty('--charge') : el.style.setProperty('--charge', value)
+  ),
+  speed: hudField('speed'),
+  meters: hudField('meters'),
+  timer: hudField('timer'),
+  progress: hudField('progress', (el, value) => (el.style.width = value)),
+  boost: hudField('boost', (el, value) => (el.style.width = value)),
+  nitro: hudField('nitro', (el, value) => el.classList.toggle('lit', value)),
+  note: hudField('note'),
+  split: hudField('replay-split'),
+  splitHidden: hudField('replay-split', (el, value) => (el.hidden = value)),
+  splitPace: hudField('replay-split', (el, value) => (el.dataset.pace = value)),
+}
 function load(level) {
   state = race(level)
   scope = app.replayScope
@@ -67,7 +96,7 @@ function load(level) {
   $('controls').textContent = reference
     ? 'Рекорд ' + lapTime(reference.splits[3]) + ' · ' + controls
     : controls
-  $('note').textContent = ''
+  dash.note('')
   update()
 }
 function run() {
@@ -75,9 +104,9 @@ function run() {
   ready = false
   $('dash').hidden = false
   $('splash').hidden = true
-  beat = 0
+  sector = 0
   app.start()
-  app.beep(67, 0.24, 'triangle')
+  app.cue('start')
   replayHud()
 }
 function reset() {
@@ -132,54 +161,55 @@ function emit(type, gain, linked) {
     const rewards = linked
       ? ['Время +1,5 с', 'Нитро · +0,5 с', 'Ремонт · +0,5 с']
       : ['Время +1 с', 'Нитро', 'Ремонт']
-    $('note').textContent = rewards[gain] + (state.streak > 1 ? ' · Серия ×' + state.streak : '')
+    dash.note(rewards[gain] + (state.streak > 1 ? ' · Серия ×' + state.streak : ''))
     textUntil = state.elapsed + 0.86
-    app.beep(76, 0.12, 'triangle')
-    app.beep(83, 0.22, 'sine', 0.05, 0.08)
-    if (linked) app.beep(88, 0.26, 'sine', 0.04, 0.16)
+    app.cue(['time', 'nitro', 'repair'][gain])
+    if (linked) app.cue('line')
     return
   }
   const hit = type === 'hit'
-  $('note').textContent = hit
-    ? 'Контакт'
-    : type === 'pass'
-      ? 'Близкий обгон'
-      : gain > 0
-        ? 'Нитро +' + Math.round(gain)
-        : 'Нитро заполнено'
+  dash.note(
+    hit
+      ? 'Контакт'
+      : type === 'pass'
+        ? 'Близкий обгон'
+        : gain > 0
+          ? 'Нитро +' + Math.round(gain)
+          : 'Нитро заполнено'
+  )
   textUntil = state.elapsed + 0.74
-  app.beep(hit ? 32 : 83, 0.18, hit ? 'sawtooth' : 'sine', 0.055)
+  app.cue(hit ? 'contact' : type === 'pass' ? 'pass' : 'charge')
 }
 function update() {
   const s = state
   const gate = s.gates.find((g) => !g.done)
   if (gate !== shownGate) {
     shownGate = gate
-    $('gate-info').style.removeProperty('--charge')
+    dash.charge(null)
     $('gate-info').dataset.type = gate?.type ?? 'end'
     if (gate) {
-      label('gate-bonus', ['+1 с', 'Нитро', 'Ремонт'][gate.type])
+      dash.bonus(['+1 с', 'Нитро', 'Ремонт'][gate.type])
       const lanes = $('gate-lanes')
       lanes.setAttribute('aria-label', 'Арка на полосе ' + (gate.lane + 1) + ' из 4')
       Array.from(lanes.children).forEach((el, i) => el.classList.toggle('target', i === gate.lane))
     }
   }
-  label('gate-count', objective(s).text)
+  dash.count(objective(s).text)
   if (gate) {
-    label('gate-distance', Math.ceil(gate.d - s.d) + ' м')
+    dash.distance(Math.ceil(gate.d - s.d) + ' м')
     // Центры четырёх полос лежат в координатах дороги от −0,72 до 0,72.
-    $('gate-lanes').style.setProperty('--driver', (50 + (s.x / 0.96) * 50).toFixed(1) + '%')
+    dash.driver((50 + (s.x / 0.96) * 50).toFixed(1) + '%')
     if (gate.linked !== undefined) {
       const charge = gate.linked ? (s.d - gate.start) / (gate.d - gate.start) : 0
-      $('gate-info').style.setProperty('--charge', (charge * 100).toFixed(1) + '%')
+      dash.charge((charge * 100).toFixed(1) + '%')
     }
   }
-  label('speed', Math.round(s.v * 3.6))
-  label('meters', Math.ceil(Math.max(0, s.length - s.d)) + ' м')
-  label('timer', Math.max(0, s.limit - s.elapsed).toFixed(1) + ' с')
-  $('progress').style.width = s.progress * 100 + '%'
-  $('boost').style.width = s.energy + '%'
-  $('nitro').classList.toggle('lit', s.boost)
+  dash.speed(Math.round(s.v * 3.6))
+  dash.meters(Math.ceil(Math.max(0, s.length - s.d)) + ' м')
+  dash.timer(Math.max(0, s.limit - s.elapsed).toFixed(1) + ' с')
+  dash.progress(s.progress * 100 + '%')
+  dash.boost(s.energy + '%')
+  dash.nitro(s.boost)
   if ($('health').dataset.hp != s.health) {
     $('health').dataset.hp = s.health
     $('health').innerHTML = Array.from(
@@ -189,21 +219,18 @@ function update() {
   }
   if (textUntil < s.elapsed) {
     const approach = gate && gate.start - s.d < 85 && gate.linked !== false
-    label('note', approach ? 'Удержите полосу · +0,5 с' : s.drafting >= 0.25 ? 'Слипстрим · Нитро' : '')
+    dash.note(approach ? 'Удержите полосу · +0,5 с' : s.drafting >= 0.25 ? 'Слипстрим · Нитро' : '')
   }
   replayHud()
 }
 function replayHud() {
-  const el = $('replay-split')
-  el.hidden = !reference || ready || !recorder
-  if (el.hidden) return
+  const hidden = !reference || ready || !recorder
+  dash.splitHidden(hidden)
+  if (hidden) return
   const count = recorder.splits.length
   const delta = count ? recorder.splits[count - 1] - reference.splits[count - 1] : 0
-  el.dataset.pace = delta < -4 ? 'ahead' : delta > 4 ? 'behind' : 'even'
-  label(
-    'replay-split',
-    count ? `${count * 25}% · ${timeGap(delta)}` : 'Личный рекорд · ' + lapTime(reference.splits[3])
-  )
+  dash.splitPace(delta < -4 ? 'ahead' : delta > 4 ? 'behind' : 'even')
+  dash.split(count ? `${count * 25}% · ${timeGap(delta)}` : 'Личный рекорд · ' + lapTime(reference.splits[3]))
 }
 function finishReplay() {
   if (!recorder || !app.active || document.hidden || document.prerendering || app.replayScope !== scope)
@@ -241,11 +268,14 @@ function frame(now) {
       if (capture) recorder.capture(state)
       dtBank -= 1 / 90
     }
-    if (state.elapsed >= beat * 0.235) {
-      const root = [40, 36, 43, 38][Math.floor(beat / 8) % 4]
-      app.beep(root + [0, 12, 7, 12][beat % 4], 0.17, 'triangle', 0.048)
-      if (beat % 2 === 1) app.beep(root + 24 + [0, 7, 12, 7][Math.floor(beat / 2) % 4], 0.21, 'sine', 0.016)
-      beat++
+    if (!state.result && !document.hidden) {
+      const next = Math.min(3, Math.floor(state.progress * 4))
+      if (next > sector) {
+        sector = next
+        const faster = reference && recorder && recorder.splits[sector - 1] < reference.splits[sector - 1]
+        app.cue(faster ? 'ahead' : 'sector')
+      }
+      app.driveSound(state, inputs.brake)
     }
     update()
     if (state.result) {

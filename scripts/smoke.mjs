@@ -6,6 +6,7 @@ import { fresh, LEGACY_LEVELS } from '../src/campaign.js'
 import { checkRace } from './smoke-race.mjs'
 import { checkReplay } from './smoke-replay.mjs'
 import { checkInsets } from './smoke-insets.mjs'
+import { checkAudio } from './smoke-audio.mjs'
 
 const browser = await launchBrowser()
 const errors = []
@@ -83,7 +84,7 @@ async function open(
           getPurchases:async()=>localStorage.owned?[{productID:'prism_paint'}]:[],
           purchase:async({id})=>{localStorage.owned='yes';return {productID:id}}
         }},
-        adv:{showRewardedVideo:({callbacks:c})=>{if(window.earn)c.onRewarded();c.onClose()}}
+        adv:{showRewardedVideo:({callbacks:c})=>{if(window.holdAd){window.pendingAd=c;return}if(window.earn)c.onRewarded();c.onClose()}}
       })}
     `,
       })
@@ -136,6 +137,7 @@ try {
   await checkInsets(open)
   await checkRace(open)
   await checkReplay(open)
+  await checkAudio(open)
   for (const [mode, client] of [
     ['vk', 'vk'],
     ['vk', 'ok'],
