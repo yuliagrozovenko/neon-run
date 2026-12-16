@@ -1,21 +1,21 @@
 import { check, digest, matches } from './service.js'
-import { GAME, catalog, ids } from '../src/product.js'
+import { GAME, PRODUCT, EFFECT, catalog, ids } from '../src/product.js'
 
 // The standalone site has a separate merchant, credentials and profile namespace.
 export function site(env) {
   if (env.WEB_ENABLE !== '1') return null
   const scope = env.RK_MODE || 'off',
     test = scope === 'test'
-  check(['test', 'live', 'off'].includes(scope))
+  check(['test', 'live', 'off', 'drain'].includes(scope))
   const login = env.RK_LOGIN || 'site'
   const first = env[test ? 'RK_TEST_PASSWORD1' : 'RK_LIVE_PASSWORD1']
   const second = env[test ? 'RK_TEST_PASSWORD2' : 'RK_LIVE_PASSWORD2']
-  const prices = scope === 'off' ? {} : JSON.parse(env.RK_PRICES || '{}')
+  const prices = ['off', 'drain'].includes(scope) ? {} : JSON.parse(env.RK_PRICES || '{}')
   if (scope !== 'off') {
     check(env.RK_LOGIN && /^[a-zA-Z0-9._-]{1,90}$/.test(login))
     check(first?.length >= 8 && second?.length >= 8 && first !== second)
     check(
-      Object.keys(prices).length &&
+      (scope === 'drain' || Object.keys(prices).length) &&
         Object.entries(prices).every(
           ([sku, p]) =>
             ids.includes(sku) && !catalog[sku].amount && Number.isInteger(p) && p > 0 && p < 100000
@@ -24,13 +24,17 @@ export function site(env) {
     if (test) check(/^[a-f0-9]{64}$/.test(env.RK_TEST_PROFILE || ''))
     else
       check(
-        env.RK_RECEIPTS_CONFIRMED === 'yes' &&
+        (scope === 'drain' ||
+          (env.RK_RECEIPTS_CONFIRMED === 'yes' &&
+            env.WEB_ORIGIN &&
+            ['WEB_SELLER', 'WEB_SUPPORT', 'WEB_TERMS', 'WEB_PRIVACY'].every((key) => env[key]?.trim()))) &&
           ![env.RK_TEST_PASSWORD1, env.RK_TEST_PASSWORD2].some((x) => x === first || x === second)
       )
   }
   return {
     scope: test ? 'test' : 'live',
     login,
+    publicPrices: scope === 'live' ? prices : {},
     offers: (uid) => (test && uid !== env.RK_TEST_PROFILE ? {} : prices),
     validate(body) {
       check(
@@ -71,7 +75,7 @@ export function site(env) {
       check(
         p.InvId === row.invoice &&
           /^[1-9]\d{0,5}(\.0{1,6})?$/.test(p.OutSum) &&
-          Number(p.OutSum) === row.price
+          p.OutSum.split('.')[0] === String(row.price)
       )
       check(p.IsTest === undefined || p.IsTest === (test ? '1' : '0'))
       check(
@@ -84,4 +88,40 @@ export function site(env) {
       return p.InvId
     },
   }
+}
+
+// Публичная памятка — только поля витрины. Условия и каналы поддержки задаёт владелец.
+export function shopPage(env, web) {
+  check(web, 404)
+  const quote = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  const prices = web.publicPrices
+  const goods = [PRODUCT, EFFECT]
+    .map(
+      (k) =>
+        '<article><h2>' +
+        catalog[k].name +
+        '</h2><p>' +
+        catalog[k].description +
+        '</p><strong>' +
+        (prices[k] ? prices[k] + ' ₽' : 'Не продаётся') +
+        '</strong></article>'
+    )
+    .join('')
+  return (
+    '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Гараж · Неоновый заезд</title>' +
+    '<style>body{margin:0 auto;padding:24px;max-width:660px;color:#faf8ff;background:#100b24;font:18px/1.5 system-ui;overflow-wrap:anywhere}h2,strong{color:#7ef0ff}article{padding:0 18px 16px;margin:12px 0;border:1px solid #6f5294;border-radius:20px}a{color:#ff9bd1}p{white-space:pre-line}</style>' +
+    '<h1>Неоновый заезд · Гараж</h1><p>Все трассы доступны без покупок. Оформление машины действует бессрочно только в оплатившем профиле сайта, не в социальных сетях. После подтверждения Робокассой откройте «Восстановить покупки» в гараже.</p>' +
+    goods +
+    '<h2>Продавец и поддержка</h2><p>' +
+    quote(env.WEB_SELLER || 'Продажи не открыты') +
+    '\n' +
+    quote(env.WEB_SUPPORT || 'Контакт не указан') +
+    '</p>' +
+    '<h2>Условия и возврат</h2><p>' +
+    quote(env.WEB_TERMS || 'Оплата недоступна.') +
+    '</p>' +
+    '<h2>Данные</h2><p>' +
+    quote(env.WEB_PRIVACY || 'Внешний вход отключён.') +
+    '</p><a href="/">Назад в игру</a></html>'
+  )
 }

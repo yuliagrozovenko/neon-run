@@ -5,10 +5,16 @@ export function boutique({ sdk: p, save, actions, button, run, redraw, store }) 
     run(async () => {
       let details = {}
       if (p.web) {
+        if (!p.linked?.length && (!p.code || !document.getElementById('backup-consent')?.checked))
+          return 'Сначала сохраните личный код или привяжите вход'
         const mail = document.getElementById('receipt-mail')
         if (!mail?.checkValidity() || !document.getElementById('receipt-consent')?.checked)
           return 'Укажите почту для чека и подтвердите отправку'
-        details = { email: mail.value, consent: true }
+        details = {
+          email: mail.value,
+          consent: true,
+          recoverySaved: document.getElementById('backup-consent')?.checked === true,
+        }
       }
       p.changed = false
       const ok = await p.buy(id, details)
@@ -27,41 +33,12 @@ export function boutique({ sdk: p, save, actions, button, run, redraw, store }) 
     })
   const primary = () => buy(PRODUCT)
   let body = ''
-  if (p.web) {
-    if (p.code) {
-      actions.reveal = () => {
-        const el = document.getElementById('my-code')
-        el.hidden = !el.hidden
-        el.value = el.hidden ? '' : p.code
-        if (!el.hidden) el.select()
-      }
-      actions.logout = p.logout
-      body +=
-        button('reveal', 'Личный код сайта', 'blue') +
-        '<input id="my-code" aria-label="Личный код" readonly hidden><small>Код открывает доступ ко всему профилю. Сохраните его перед выходом и никому не сообщайте.</small>' +
-        button('logout', 'Выйти из профиля', 'blue')
-    } else {
-      actions.create = () =>
-        run(async () => {
-          await p.signIn()
-          return 'Профиль создан'
-        })
-      actions.enter = () =>
-        run(async () => {
-          const code = document.getElementById('enter-code').value.trim()
-          if (!code) return 'Введите код'
-          await p.signIn(code)
-          return 'Профиль загружен'
-        })
-      body +=
-        '<small>Отдельный профиль сайта для покупок и синхронизации между устройствами. Гостевой прогресс останется на устройстве.</small>' +
-        button('create', 'Создать профиль сайта', 'blue') +
-        '<input type="password" id="enter-code" autocomplete="off" placeholder="Личный код сайта" aria-label="Личный код сайта">' +
-        button('enter', 'Загрузить профиль', 'blue')
-    }
-  }
+  if (p.profilePanel) body += p.profilePanel({ sdk: p, actions, run, button })
   if (p.test) body += '<strong>Тестовый магазин</strong>'
   if (Object.keys(p.offers || {}).length) body += '<small>Все уровни можно пройти без покупок.</small>'
+  if (p.web && Object.keys(p.offers || {}).length && !p.linked?.length)
+    body +=
+      '<label><input id="backup-consent" type="checkbox"> Я сохранил личный код для восстановления покупок</label>'
   if (p.web && Object.keys(p.offers || {}).length)
     body +=
       '<label>Эл. почта для чека<input id="receipt-mail" type="email" required maxlength="254"></label><label><input id="receipt-consent" type="checkbox"> Разрешаю передать почту Робокассе для чека</label>'
@@ -127,6 +104,21 @@ export function boutique({ sdk: p, save, actions, button, run, redraw, store }) 
   }
   if (p.conflict) body += '<small>Сеанс устарел. Перезапустите игру, чтобы получить облачную версию.</small>'
   function fill() {
+    const history = document.getElementById('purchases')
+    if (history && p.purchases) {
+      const statuses = { paid: 'Оплачено', new: 'Ждём подтверждения', refunded: 'Возврат' }
+      if (!p.purchases.length) history.textContent = 'Заказов пока нет'
+      for (const row of p.purchases) {
+        const line = document.createElement('li')
+        line.textContent = [
+          new Date(row.created).toLocaleDateString('ru-RU'),
+          catalog[row.sku]?.name,
+          row.price + ' ₽',
+          statuses[row.status],
+        ].join(' · ')
+        history.append(line)
+      }
+    }
     for (const node of document.querySelectorAll('[data-cost], #price')) {
       const entry = p.offers?.[node.dataset.cost || PRODUCT]
       if (!entry) continue

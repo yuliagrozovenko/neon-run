@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 export default defineConfig(({ mode }) => ({
@@ -6,8 +7,38 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     ...(mode === 'offline' ? [viteSingleFile()] : []),
     {
-      name: 'yandex-sdk',
+      name: 'publication',
+      generateBundle() {
+        if (mode !== 'site') return
+        for (const [fileName, source] of [
+          ['preview.png', 'cover.png'],
+          ['favicon.png', 'favicon-32.png'],
+        ]) {
+          this.emitFile({
+            type: 'asset',
+            fileName,
+            source: readFileSync(new URL('./promo/' + source, import.meta.url)),
+          })
+        }
+      },
       transformIndexHtml(html) {
+        if (mode === 'site') {
+          // Без подтверждённого домена не указываем чужой абсолютный адрес.
+          const origin = process.env.GAME_WEB_ORIGIN || ''
+          if (origin && (!origin.startsWith('https://') || new URL(origin).origin !== origin))
+            throw Error('GAME_WEB_ORIGIN должен быть HTTPS origin')
+          const meta = [
+            '<link rel="icon" href="/favicon.png">',
+            '<meta property="og:type" content="website">',
+            '<meta property="og:title" content="Неоновый заезд">',
+            '<meta property="og:description" content="Откройте 500 трасс и обгоните призрака своего лучшего заезда.">',
+            '<meta property="og:image" content="' + origin + '/preview.png">',
+            origin ? '<meta property="og:url" content="' + origin + '/">' : '',
+          ]
+          return html
+            .replace('<link rel="icon" href="data:," />', meta.join('\n'))
+            .replace('<!-- platform -->', '')
+        }
         return html.replace(
           '<!-- platform -->',
           mode.startsWith('yandex') ? '<script src="/sdk.js"></script>' : ''

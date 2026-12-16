@@ -8,6 +8,12 @@ try {
   for (const [name, width, height] of [
     ['icon', 512, 512],
     ['cover', 800, 470],
+    ['universal-576', 576, 576],
+    ['catalog-278', 278, 278],
+    ['small-150', 150, 150],
+    ['favicon-32', 32, 32],
+    ['snippet-1120', 1120, 630],
+    ['hero', 1560, 520],
   ]) {
     const p = await browser.newPage({ viewport: { width, height } })
     await p.evaluate(async (car) => {

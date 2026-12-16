@@ -84,8 +84,8 @@ async function open(
           setData:async(data)=>{calls.push('save'); if(data.neon_run_v1_cups)window.lastSave=data.neon_run_v1_cups}}),
         getPayments:async()=>{calls.push('payments');return {
           getCatalog:async()=>[{id:'prism_paint',price:'75 ЯН'}],
-          getPurchases:async()=>localStorage.owned?[{productID:'prism_paint'}]:[],
-          purchase:async({id})=>{localStorage.owned='yes';return {productID:id}}
+          getPurchases:async()=>localStorage.owned?[{productID:'prism_paint',purchaseToken:'permanent'}]:[],
+          purchase:async({id,developerPayload})=>{localStorage.owned='yes';return {productID:id,purchaseToken:'synthetic',developerPayload}}
         }},
         adv:{showRewardedVideo:({callbacks:c})=>{if(window.holdAd){window.pendingAd=c;return}if(window.earn)c.onRewarded();c.onClose()}}
       })}
@@ -147,6 +147,7 @@ try {
     ['vk', 'vk'],
     ['vk', 'ok'],
     ['yandex-ads', 'ya'],
+    ['yandex-restore', 'ya'],
     ['yandex', 'ya'],
   ]) {
     const p = await open(mode, { client, viewport: { width: 672, height: 384 } })
@@ -183,7 +184,7 @@ try {
       await p.waitForFunction(() => window.lastSave?.credits === 40)
       const calls = await p.evaluate(() => window.calls)
       assert.ok(calls.includes('ready'))
-      assert.equal(calls.includes('payments'), mode === 'yandex')
+      assert.equal(calls.includes('payments'), mode !== 'yandex-ads')
     }
     await p.waitForFunction(() => document.querySelector('dialog p')?.textContent.startsWith('40 '))
     if (mode === 'yandex') {
@@ -194,7 +195,18 @@ try {
       await p.click('#menu')
       await click('shop')
       assert.match(await p.textContent(act(4)), /Выбрано/)
-    } else assert.equal(await p.locator(act(4)).count(), 0)
+    } else {
+      assert.equal(await p.locator(act(4)).count(), 0)
+      if (mode === 'yandex-restore') {
+        await p.evaluate(() => {
+          localStorage.owned = 'yes'
+        })
+        await click('restore')
+        await p.getByText('Покупки проверены', { exact: true }).waitFor()
+        assert.match(await p.textContent(act(4)), /Выбрать/)
+        assert.equal(await p.locator('[data-cost], #price').count(), 0)
+      }
+    }
     await p.close()
     console.log(mode, client, 'mock platform OK')
   }

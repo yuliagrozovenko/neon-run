@@ -1,0 +1,68 @@
+[
+  {
+    "id": "prism_paint",
+    "title_ru": "Хром",
+    "title_en": "Chrome",
+    "description_ru": "Хромированный кузов навсегда. Меняет оформление машины, но не её скорость.",
+    "description_en": "Permanent chrome paint for your car. Changes the look, not the speed.",
+    "icon": "prism_paint.png",
+    "type": "permanent",
+    "amount": 0,
+    "price": null,
+    "channels": [
+      "vk",
+      "ok",
+      "yandex",
+      "site"
+    ]
+  },
+  {
+    "id": "aurora_kit",
+    "title_ru": "Полярное сияние",
+    "title_en": "Aurora",
+    "description_ru": "Северное сияние над трассой и переливчатый след за машиной. Постоянный эффект, можно отключить в гараже.",
+    "description_en": "Northern lights over the road and a shimmering trail behind your car. Keep this effect forever and turn it off in the garage at any time.",
+    "icon": "aurora_kit.png",
+    "type": "permanent",
+    "amount": 0,
+    "price": null,
+    "channels": [
+      "vk",
+      "ok",
+      "yandex",
+      "site"
+    ]
+  },
+  {
+    "id": "neon_run_100",
+    "title_ru": "100 кредитов",
+    "title_en": "100 credits",
+    "description_ru": "Один набор: 100 кредитов в запас. Переводите в игру по 100 в гараже.",
+    "description_en": "One pack of 100 credits in reserve. Transfer 100 at a time in the garage.",
+    "icon": "neon_run_100.png",
+    "type": "consumable",
+    "amount": 100,
+    "price": null,
+    "channels": [
+      "vk",
+      "ok",
+      "yandex"
+    ]
+  },
+  {
+    "id": "neon_run_500",
+    "title_ru": "500 кредитов",
+    "title_en": "500 credits",
+    "description_ru": "Один набор: 500 кредитов в запас. Переводите в игру по 100 в гараже.",
+    "description_en": "One pack of 500 credits in reserve. Transfer 100 at a time in the garage.",
+    "icon": "neon_run_500.png",
+    "type": "consumable",
+    "amount": 500,
+    "price": null,
+    "channels": [
+      "vk",
+      "ok",
+      "yandex"
+    ]
+  }
+]

@@ -87,6 +87,11 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
   if (mode !== 'off') check(Object.keys(prices).length)
   const db = new DatabaseSync(env.VK_DATABASE)
   db.exec(`PRAGMA busy_timeout=3500;
+ CREATE TABLE IF NOT EXISTS web_identities(
+ scope TEXT, issuer TEXT, subject TEXT, k TEXT, consent TEXT, created INTEGER,
+ PRIMARY KEY(scope,issuer,subject), UNIQUE(k,issuer));
+ CREATE TABLE IF NOT EXISTS ok_bindings(
+ k TEXT PRIMARY KEY, app TEXT NOT NULL, player TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS profiles(k TEXT PRIMARY KEY, rev INTEGER DEFAULT 0, data TEXT, reserve INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, k TEXT, valid INTEGER, payer TEXT);
  CREATE TABLE IF NOT EXISTS payments(
@@ -126,6 +131,10 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       401
     )
     const allowed = mode === 'live' || scope === 'test'
+    if (network === 'ok') {
+      const identity = get('SELECT * FROM ok_bindings WHERE k=?', k)
+      check(identity && identity.app === okApp && identity.player === payer, 401)
+    }
     const available = allowed && (network !== 'ok' || payer)
     return { network, scope, k, payer, uid, prices: available ? prices[network] || {} : {} }
   }
@@ -135,7 +144,8 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       .prepare("SELECT DISTINCT sku FROM payments WHERE k=? AND status='paid' AND amount=0")
       .all(k)
       .map((row) => row.sku)
-    if (legacy && network === 'vk' && legacy.has(uid) && !owned.includes(PRODUCT)) owned.push(PRODUCT)
+    if (legacy && scope === mode && network === 'vk' && legacy.has(uid) && !owned.includes(PRODUCT))
+      owned.push(PRODUCT)
     const row = key && item(key)
     const pending = get(
       "SELECT item FROM payments WHERE k=? AND status='new' AND quote IS NOT NULL AND created>? ORDER BY created DESC LIMIT 1",
@@ -147,7 +157,7 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       network,
       test: scope === 'test',
       reserve: profile(k).reserve,
-      prices: u.prices,
+      prices: network !== 'web' && env.VK_DISABLE_NEW_ORDERS === 'yes' ? {} : u.prices,
       paid: row?.k === k && row.status === 'paid',
       pending: !!pending,
     }
@@ -171,16 +181,35 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       net === 'ok' && okApp && p.vk_ok_app_id === okApp && id(p.vk_ok_user_id) && okSecret
         ? mac(okSecret, okApp + ':' + p.vk_ok_user_id)
         : null
-    return issue(
-      [
-        GAME,
-        net,
-        mode === 'test' && testers.has(net + ':' + p.vk_user_id) ? 'test' : 'live',
-        app,
-        p.vk_user_id,
-      ].join(':'),
-      payer
-    )
+    const k = [
+      GAME,
+      net,
+      mode === 'test' && testers.has(net + ':' + p.vk_user_id) ? 'test' : 'live',
+      app,
+      p.vk_user_id,
+    ].join(':')
+    if (net === 'vk') {
+      check(!p.vk_ok_app_id && !p.vk_ok_user_id, 401)
+      return issue(k)
+    }
+    // Ключ старого профиля сохраняется. Требуем неизменной пары
+    // «приложение + пользователь ОК» из проверенного запуска. Не угадываем
+    // владельца по номеру, если нет сведений о плательщике старого профиля.
+    check(payer && id(okApp) && app !== okApp, 401)
+    return transaction(() => {
+      bindOk(k, payer)
+      return issue(k, payer)
+    })
+  }
+  function bindOk(k, payer) {
+    check(payer && id(okApp) && app !== okApp, 401)
+    const previous = get('SELECT player FROM ok_bindings WHERE k=?', k)
+    if (!previous) {
+      const prior = get('SELECT 1 FROM payments WHERE k=? AND payer=?', k, payer)
+      const mismatch = get('SELECT 1 FROM payments WHERE k=? AND (payer IS NULL OR payer!=?)', k, payer)
+      check(!mismatch && (!profile(k)?.data || prior), 409)
+      run('INSERT INTO ok_bindings VALUES (?,?,?)', k, okApp, payer)
+    }
   }
   function issue(k, payer = null) {
     const u = context(k, payer),
@@ -233,6 +262,7 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
   }
   function checkout(u, { sku, price }) {
     return transaction(() => {
+      if (u.network !== 'web') check(env.VK_DISABLE_NEW_ORDERS !== 'yes', 409)
       check(ids.includes(sku) && Object.hasOwn(u.prices, sku) && u.prices[sku] === price, 409)
       const s = state(u)
       check(!s.owned.includes(sku) && !s.pending && s.reserve >= 0, 409)
@@ -304,8 +334,9 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       const q = native && !p.order_id ? 'ok:' + row.item : p.order_id
       check((native && !p.order_id) || (id(q) && Number.isSafeInteger(+q)))
       check(!row.quote || row.quote === q)
-      if (row.status === 'new')
-        check(Object.hasOwn(u.prices, row.sku) && clock() - row.created <= (quote ? 900000 : 4500000))
+      // Срок действует только для предложения. Не отклоняем уже оплаченный
+      // заказ из-за задержки подписанного уведомления или новой цены.
+      if (quote) check(Object.hasOwn(u.prices, row.sku) && clock() - row.created <= 900000)
       if (quote) {
         check(row.status === 'new' && !state(u).owned.includes(row.sku))
         check(
@@ -347,11 +378,61 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       check(
         row?.quote && row.price.toString() === p.amount && row.payer === mac(okSecret, okApp + ':' + p.uid)
       )
+      // Первая подписанная доставка после обновления может опередить новый
+      // запуск. Старая заявка подтверждает ту же пару сети и плательщика.
+      bindOk(row.k, row.payer)
       const u = context(row.k, row.payer)
       check(u.network === 'ok' && row.provider === [GAME, 'ok', u.scope, okApp].join(':'))
-      check(row.status === 'paid' || (Object.hasOwn(u.prices, row.sku) && clock() - row.created <= 4500000))
       settle(row, p.transaction_id)
       return true
+    })
+  }
+  // Только локальная сверка состоявшегося возврата ОК. Подтверждение
+  // берёт оператор из реестра, а не от игрока. Не отправляет денег.
+  function recordOkRefund({ order, transaction: tx, price, sku }) {
+    return transaction(() => {
+      const row = item(order)
+      check(row && row.price === price && row.sku === sku && tx === row.tx)
+      const u = context(row.k, row.payer)
+      check(u.network === 'ok' && row.provider === [GAME, 'ok', u.scope, okApp].join(':'))
+      settle(row, tx, true)
+      return true
+    })
+  }
+  function webUser(token) {
+    const u = authorized(token)
+    check(u.network === 'web', 403)
+    return u
+  }
+  function webProfile(token) {
+    const u = webUser(token),
+      row = profile(u.k)
+    const linked = db
+      .prepare('SELECT issuer FROM web_identities WHERE k=?')
+      .all(u.k)
+      .map((x) => x.issuer)
+    return { identity: u.uid, linked, profile: JSON.parse(row.data), revision: row.rev, state: state(u) }
+  }
+  function acceptLogin({ issuer, subject, consent }, token) {
+    check(web, 403)
+    return transaction(() => {
+      const scope = web.scope
+      const previous = get(
+        'SELECT k FROM web_identities WHERE scope=? AND issuer=? AND subject=?',
+        scope,
+        issuer,
+        subject
+      )
+      const k = token
+        ? webUser(token).k
+        : previous?.k || [GAME, 'web', scope, 'site', digest(random())].join(':')
+      if (previous) check(previous.k === k, 409)
+      else {
+        check(!get('SELECT 1 FROM web_identities WHERE k=? AND issuer=?', k, issuer), 409)
+        run('INSERT INTO web_identities VALUES(?,?,?,?,?,?)', scope, issuer, subject, k, consent, clock())
+      }
+      if (token) return { linked: true }
+      return { ...issue(k), created: !previous }
     })
   }
   function api(route, body, token) {
@@ -363,11 +444,36 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       check(body.create === true || profile(k), 401)
       return { ...issue(k), key }
     }
+    if (route === 'web-current' && web) return webProfile(token)
+    if (route === 'web-logout' && web) {
+      webUser(token)
+      run('DELETE FROM sessions WHERE hash=?', digest(token))
+      return { ok: true }
+    }
+    if (route === 'history') {
+      const u = webUser(token)
+      return {
+        items: db
+          .prepare(
+            'SELECT sku, price, created, status FROM payments WHERE k=? AND invoice IS NOT NULL ORDER BY id DESC LIMIT 20'
+          )
+          .all(u.k),
+      }
+    }
     const u = authorized(token)
     if (route === 'state') return state(u, body.item)
     if (route === 'save' || route === 'withdraw') return save(u, body, route === 'withdraw')
     if (route === 'checkout') {
-      if (u.network === 'web') web.validate(body)
+      if (u.network === 'web') {
+        // Отметка о сохранении кода — отдельное подтверждение игрока,
+        // не разрешение на отправку чека. Привязку проверяем только в БД.
+        check(
+          body.recoverySaved === true ||
+            get('SELECT 1 FROM web_identities WHERE k=? AND scope=?', u.k, u.scope),
+          403
+        )
+        web.validate(body)
+      }
       const sale = checkout(u, body)
       return u.network === 'web' ? web.form(item(sale.item), body) : sale
     }
@@ -383,5 +489,30 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       return 'OK' + tx
     })
   }
-  return { api, vkCallback, okCallback, webResult, close: () => db.close() }
+  // Только для локальной сверки уже проведённого возврата. Нет HTTP-маршрута
+  // или вызова кассы: номер и сумма должны совпадать с проверенной операцией.
+  function recordWebRefund({ invoice, price, sku }) {
+    check(web && /^\d{14}$/.test(invoice))
+    return transaction(() => {
+      const row = get('SELECT * FROM payments WHERE invoice=?', invoice)
+      check(
+        row &&
+          row.provider === [GAME, 'web', web.scope, web.login].join(':') &&
+          row.price === price &&
+          row.sku === sku
+      )
+      settle(row, invoice, true)
+      return true
+    })
+  }
+  return {
+    api,
+    vkCallback,
+    okCallback,
+    webResult,
+    recordOkRefund,
+    recordWebRefund,
+    acceptLogin,
+    close: () => db.close(),
+  }
 }
