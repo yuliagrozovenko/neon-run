@@ -2,7 +2,7 @@
 
 **500 трасс · 27 глав · 6 новых районов** · Версия 1.4.0
 
-[Скачать HTML](https://raw.githubusercontent.com/yuliagrozovenko/neon-run/main/release/NeonRun.html) · [Сборки](release/) · [Комплект публикации](docs/PUBLISHING.md) · [Разработка](#разработка) · [Кампания и сохранения](docs/CAMPAIGN.md) · [Звук и замеры](docs/AUDIO.md) · [Архив аудита](docs/AUDIT.md)
+[Скачать HTML](https://raw.githubusercontent.com/yuliagrozovenko/neon-run/main/release/NeonRun.html) · [Сборки](release/) · [Карточки](docs/PUBLISHING.md) · [Сборка комплекта](docs/publishing/README.md) · [Разработка](#разработка) · [Кампания и сохранения](docs/CAMPAIGN.md) · [Звук и замеры](docs/AUDIO.md) · [Архив аудита](docs/AUDIT.md)
 
 Аркадная гонка на время с перспективной проекцией на Canvas 2D. Пройдите ночную трассу, пока не закончились время и запас прочности.
 
@@ -82,6 +82,10 @@ npm run dev
 | `npm run verify` | Форматирование, тесты, упаковка, проверка сборок, оба браузерных прогона |
 
 Playwright ищет Chromium, Chrome или Edge. В переменной CHROMIUM можно указать полный путь к браузеру. Для отдельной проверки используйте `node --test test/orders.test.js`. Перед слиянием проверьте `git diff --check`, изменения в документации и результат независимого ревью. Правила для Codex находятся в [AGENTS.md](AGENTS.md).
+
+### Пять площадок
+
+[Обновлённый комплект](docs/publishing/README.md): три команды после проверки — `npm run publication:media`, `npm run publication:pack` и `npm run check:publication`. Внутренний ZIP с 64 позициями, видеозаписями, отдельными клиентами, паспортом и протоколом не отправлять целиком. Подпись Android, адреса, права и кабинеты не подтверждены. Сайт теперь публикует отдельные страницы /privacy, /terms и /support при включённом API. [Настройка прокси](docs/RELEASE-1.4.md).
 
 ### Карта кода
 

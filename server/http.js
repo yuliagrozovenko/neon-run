@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { check, parseFields, Failure, createService } from './service.js'
 import { webAccess } from './browser.js'
-import { site, shopPage } from './web.js'
+import { site, shopPage, infoPage } from './web.js'
 import { createOrders } from './orders.js'
 
 export function application(env, options = {}) {
@@ -27,8 +27,10 @@ export function application(env, options = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     const json = (data) => res.end(JSON.stringify(data))
     try {
-      if (route === '/shop' && req.method === 'GET') {
-        const html = shopPage(env, web)
+      if (['/shop', '/support', '/terms', '/privacy'].includes(route)) {
+        check(['GET', 'HEAD'].includes(req.method), 405)
+        const html = route === '/shop' ? shopPage(env, web) : infoPage(env, web, route)
+        res.setHeader('Referrer-Policy', 'no-referrer')
         res.setHeader(
           'Content-Security-Policy',
           "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"

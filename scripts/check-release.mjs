@@ -54,11 +54,18 @@ for (const line of manifest.trim().split(/\r?\n/)) {
   if (offline) continue
   const site = name === 'site.zip'
   const html = Buffer.from(files['index.html']).toString('utf8')
-  for (const path of ['favicon.png', 'preview.png']) {
+  for (const path of ['favicon.png', 'preview.png', 'app-icon.png']) {
     assert.equal(!!files[path], site)
     assert.equal(html.includes(path), site)
   }
   assert.equal(html.includes('og:image'), site)
+  if (site)
+    for (const [file, art] of [
+      ['preview.png', 'snippet-1120.png'],
+      ['app-icon.png', 'icon.png'],
+      ['favicon.png', 'favicon-32.png'],
+    ])
+      assert.deepEqual(Buffer.from(files[file]), await readFile('promo/' + art))
   const licenses = Buffer.from(files['licenses.txt']).toString('utf8')
   for (const dependency of ['@vkontakte/vk-bridge', '@swc/helpers'])
     assert.equal(licenses.includes(dependency), vk, name + ': ' + dependency)

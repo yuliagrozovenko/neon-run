@@ -9,6 +9,7 @@ import { lanes } from '../src/game.js'
 
 const game = await readFile('release/NeonRun.html')
 const browser = await launchBrowser()
+const publication = process.argv.includes('--publication')
 const seconds = 12
 const fps = 25
 await mkdir('promo', { recursive: true })
@@ -55,7 +56,7 @@ async function capture(level, name, frames, format) {
             bytes += String.fromCharCode(...samples.subarray(n, n + 8192))
           return btoa(bytes)
         },
-        [level, seconds]
+        [level, frames / fps]
       )
       await writeFile('dist/promo.f32', Buffer.from(pcm, 'base64'))
       encoder = spawn(
@@ -81,7 +82,7 @@ async function capture(level, name, frames, format) {
           '-i',
           'dist/promo.f32',
           '-vf',
-          'format=yuv420p',
+          'scale=in_range=full:out_range=tv,format=yuv420p,setsar=1',
           '-c:v',
           'libx264',
           '-threads',
@@ -95,7 +96,7 @@ async function capture(level, name, frames, format) {
           '-b:a',
           '80k',
           '-af',
-          'afade=t=out:st=11.4:d=0.6',
+          'afade=t=out:st=' + (frames / fps - 0.6) + ':d=0.6',
           '-movflags',
           '+faststart',
           'promo/' + name,
@@ -145,9 +146,13 @@ async function capture(level, name, frames, format) {
   }
 }
 try {
-  if (process.argv.includes('--video')) {
+  if (publication || process.argv.includes('--video')) {
     await capture(1, 'gameplay.mp4', fps * seconds, 'video')
     await capture(1, 'portrait.mp4', fps * seconds, 'portrait')
+    if (publication)
+      for (const format of ['video', 'portrait']) {
+        for (const level of [161, 241]) await capture(level, format + '-' + level + '.mp4', fps * 5, format)
+      }
   } else {
     await capture(1, 'action.jpg', 140, 'desktop')
     await capture(182, 'gameplay.jpg', 201, 'desktop')

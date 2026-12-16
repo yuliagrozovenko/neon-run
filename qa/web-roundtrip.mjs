@@ -7,7 +7,7 @@ import { unzipSync } from 'fflate'
 import { launchBrowser } from '../scripts/browser.mjs'
 import { createService, digest } from '../server/service.js'
 import { webAccess } from '../server/browser.js'
-import { site, shopPage } from '../server/web.js'
+import { site, shopPage, infoPage } from '../server/web.js'
 import { fresh } from '../src/campaign.js'
 import { EFFECT } from '../src/product.js'
 
@@ -137,6 +137,8 @@ try {
       }
       if (path === 'shop')
         return r.fulfill({ contentType: 'text/html; charset=utf-8', body: shopPage(env, web) })
+      if (['privacy', 'support', 'terms'].includes(path))
+        return r.fulfill({ contentType: 'text/html; charset=utf-8', body: infoPage(env, web, '/' + path) })
       const asset = path || 'index.html'
       assert.ok(website[asset])
       return r.fulfill({
@@ -163,7 +165,15 @@ try {
     await page.click('#menu')
     await click('shop')
   }
-  await page.goto(origin)
+  await page.goto(origin + '/shop')
+  for (const name of ['privacy', 'support', 'terms', 'shop']) {
+    await page.click('nav a[href="/' + name + '"]')
+    await page.waitForURL(origin + '/' + name)
+    assert.ok(await page.locator('h1').isVisible())
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  }
+  await page.click('a[href="/"]')
+  await page.waitForURL(origin + '/')
   await shop()
   await page.fill('#enter-code', user.key)
   await change('enter')
@@ -209,7 +219,7 @@ try {
   assert.equal(checkout, 1)
   assert.deepEqual(errors, [])
   console.log(
-    'site.zip 320×568: guest copy, backup gate, mail consent, PKCE link, intercepted test form, delayed / duplicate Result, history, logout, linked sign-in, restoration OK'
+    'site.zip 320×568: public docs, guest copy, backup gate, mail consent, PKCE link, intercepted test form, delayed / duplicate Result, history, logout, linked sign-in, restoration OK'
   )
 } finally {
   if (errors.length) console.error(errors)

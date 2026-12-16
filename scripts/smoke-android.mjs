@@ -3,10 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { launchBrowser } from './browser.mjs'
 
 const browser = await launchBrowser()
-const shots = process.argv.includes('--capture')
+const tablet = process.argv.includes('--tablet')
+const shots = tablet || process.argv.includes('--capture')
 try {
   const page = await browser.newPage({
-    viewport: { width: 800, height: 450 },
+    viewport: tablet ? { width: 1280, height: 720 } : { width: 800, height: 450 },
     isMobile: true,
     hasTouch: true,
     deviceScaleFactor: 2,
@@ -41,7 +42,11 @@ try {
   }
   const back = () => page.evaluate(() => window.neonAndroid.back())
   const picture = async (name) => {
-    if (shots) await page.screenshot({ path: 'promo/rustore/screenshots/' + name + '.jpg', quality: 94 })
+    if (shots)
+      await page.screenshot({
+        path: (tablet ? 'dist/publication-art/tablet/' : 'promo/rustore/screenshots/') + name + '.jpg',
+        quality: 94,
+      })
   }
   const read = (identity) =>
     page.evaluate((id) => JSON.parse(localStorage.getItem('neon_run_v1_cups:' + id)), identity)

@@ -9,5 +9,7 @@ release/screens/
 playwright-report/
 
 # Внешний видеоматериал комплекта публикации: node scripts/capture-promo.mjs --video
-promo/gameplay.mp4
-promo/portrait.mp4
+promo/*.mp4
+/publication/
+/publication-pc/
+__pycache__/

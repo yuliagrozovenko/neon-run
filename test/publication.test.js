@@ -308,3 +308,37 @@ test('web checkout: recovery acknowledgement or an existing identity on this pro
   assert.equal(checkout(next, other.token).form.OutSum, '99.00')
   assert.equal(service.api('history', {}, token).items.length, 1)
 })
+
+test('public information: direct links, HEAD without session, no HTML injection or provider details', async (t) => {
+  for (const enabled of [true, false]) {
+    const app = application({
+      ...settings,
+      WEB_ENABLE: enabled ? '1' : '0',
+      WEB_PUBLIC_LOGIN: enabled ? 'yes' : 'no',
+      WEB_PRIVACY: 'A & B <script>',
+      RK_TEST_PASSWORD2: 'not-a-public-field',
+    })
+    app.listen(0, '127.0.0.1')
+    t.after(() => app.close())
+    await once(app, 'listening')
+    const origin = 'http://127.0.0.1:' + app.address().port
+    for (const path of ['/shop', '/support', '/privacy', '/terms']) {
+      for (const method of ['GET', 'HEAD', 'POST']) {
+        const r = await fetch(origin + path + '?payload=arbitrary', { method })
+        assert.equal(r.status, method === 'POST' ? 405 : enabled ? 200 : 404)
+        assert.equal(r.headers.get('set-cookie'), null)
+        const page = await r.text()
+        if (method === 'HEAD') assert.equal(page, '')
+        if (!r.ok || method === 'HEAD') continue
+        assert.equal(r.headers.get('cache-control'), 'no-store')
+        assert.match(r.headers.get('content-security-policy'), /default-src 'none'/)
+        assert.equal(r.headers.get('referrer-policy'), 'no-referrer')
+        assert.match(page, /help@example.invalid/)
+        assert.doesNotMatch(page, /not-a-public-field|<script>|arbitrary/)
+        if (path === '/privacy' || path === '/shop') assert.match(page, /A &amp; B &lt;script&gt;/)
+        for (const target of ['/support', '/privacy', '/terms'])
+          assert.ok(page.includes('href="' + target + '"'))
+      }
+    }
+  }
+})
