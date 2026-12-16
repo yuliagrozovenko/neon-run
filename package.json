@@ -19,7 +19,10 @@
     "smoke:shop": "node scripts/smoke-shop.mjs",
     "android:sync": "node scripts/android.mjs",
     "test:android": "npm run android:sync && node scripts/smoke-android.mjs",
-    "android:apk": "npm run android:sync && python3 -B android/test_emulator.py && python3 android/build.py && python3 android/package.py"
+    "android:apk": "npm run android:sync && python3 -B android/test_emulator.py && python3 android/build.py && python3 android/package.py",
+    "publication:media": "npm run android:sync && node scripts/poster.mjs --publication && node scripts/smoke-android.mjs --tablet && node scripts/capture-promo.mjs --publication && node scripts/montage.mjs",
+    "publication:pack": "python3 scripts/publication.py pack",
+    "check:publication": "python3 -B scripts/test_publication.py && python3 scripts/publication.py check --draft"
   },
   "type": "module",
   "private": true,

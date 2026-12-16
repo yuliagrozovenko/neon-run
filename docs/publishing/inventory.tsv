@@ -1,0 +1,65 @@
+channel	rule	path	min	check
+common	work	brand/developer.png	1	Аватар: утвердить знак и публичное имя
+common	work	sources/rights.md	1	Права на игру и на продвижение
+common	work	copy/{lang}/facts.md	1	500 трасс, 27 глав, режимы и управление
+common	work	qa/results.md	1	Протокол приёмки с границами
+common	work	qa/links.md	1	Адреса отдельно для игроков и кабинетов
+common	if	sources/art/*	1	Источники оформления и безопасная зона
+common	if	sources/gameplay/{lang}/*	1	Исходные сцены без монтажа
+common	if	commerce/products.tsv	1	SKU по каналам и режимам
+common	if	commerce/icons/*	1	Иконки по ID продукта
+common	if	commerce/tests.md	1	Восстановление, отмена и повторная доставка
+common	if	qa/review.md	1	Маршрут для проверки режима и сохранений
+common	optional	qa/evidence/*	1	Техническое подтверждение
+yandex	required	yandex/build/game.zip	1	Новая игра без прежних продаж: yandex-ads.zip
+yandex	required	yandex/{lang}/card.md	1	Описание, управление, SEO и теги
+yandex	required	yandex/common/icon.png	1	512×512
+yandex	required	yandex/common/cover.png	1	800×470
+yandex	if	yandex/{lang}/desktop/*.{jpg,jpeg,png}	2	ПК: 16:9, 1280×720
+yandex	if	yandex/{lang}/mobile/*.{jpg,jpeg,png}	2	Телефон: 9:16, 720×1280
+yandex	required	yandex/{lang}/gameplay-16x9.mp4	1	Настоящий заезд 12 с
+yandex	optional	yandex/{lang}/gameplay-9x16.mp4	1	Сенсорный заезд 12 с
+yandex	optional	yandex/{lang}/ad-16x9.mp4	1	Три трассы со звуком
+yandex	optional	yandex/{lang}/ad-9x16.mp4	1	Монтаж для телефона
+yandex	optional	yandex/common/hero-desktop.{jpg,png}	1	Баннер 1560×520
+yandex	optional	yandex/common/hero-mobile.{jpg,png}	1	Квадрат 1400×1400
+yandex	optional	yandex/common/maskable.png	1	Машина в центре, проверить маску
+yandex	if	yandex/products/*	1	Импорт SKU при включении магазина
+yandex	if	yandex/events/*	1	Отдельная заявка на событие
+vk	required	vk/card.md	1	Тексты для VK Games
+vk	work	vk/launch.md	1	Приложение, размещение, выплаты
+vk	required	vk/icons/universal-576.png	1	Иконка 576×576
+vk	required	vk/icons/catalog-278.png	1	Иконка 278×278
+vk	required	vk/icons/small-150.png	1	Малый запуск 150×150
+vk	optional	vk/icons/favicon-32.png	1	Вкладка 32×32
+vk	required	vk/images/snippet-1120.png	1	Превью 1120×630
+vk	required	vk/screenshots/*.{jpg,jpeg,png}	1	Пять заездов 1200×600
+vk	optional	vk/launch/animated.json	1	Загрузка 96×96
+vk	optional	vk/video/promo.mp4	1	Горизонтальный фрагмент со звуком
+vk	optional	vk/video/highlight.mp4	1	Короткий монтаж без звука
+vk	if	vk/attachments/*.{jpg,png,mp4,pdf}	1	Приложение к обращению при необходимости
+ok	work	ok/launch.md	1	Проверка ролей ОК и первого входа
+ok	work	ok/card.md	1	Наследование и предпросмотр в ОК
+ok	if	ok/media/*	1	Собственная графика при отличиях
+ok	if	ok/payments.md	1	Только для закрытого теста оплаты
+web	work	web/deploy.md	1	Клиент, API, выкладка и откат
+web	work	web/preview/*.{png,jpg,webp,ico,svg}	1	Фавикон, полная иконка и превью
+web	if	web/build/*	1	Только статический сайт
+web	if	web/legal/terms.*	1	Условия и поддержка
+web	if	web/legal/privacy.*	1	Данные сайта
+web	if	web/offline/*.html	1	Один HTML без магазина
+rustore	required	rustore/build/*.{apk,aab}	1	Один релиз, подпись издателя
+rustore	required	rustore/card.md	1	Карточка бесплатной игры
+rustore	work	rustore/technical.md	1	Пакет, версия, разрешения, подпись
+rustore	required	rustore/icon.{jpg,png}	1	Иконка 512×512
+rustore	required	rustore/phone/*.{jpg,png}	3	Три кадра, каждый до 3 МБ
+rustore	if	rustore/tablet/*.{jpg,png}	3	Три кадра, каждый до 5 МБ
+rustore	if	rustore/tv/screens/*.{jpg,png}	3	ТВ: снимки
+rustore	if	rustore/tv/banner.*	1	ТВ: баннер
+rustore	optional	rustore/videos.md	1	Два разных публичных ролика VK Видео
+rustore	optional	rustore/faq.md	1	Вопросы и ответы
+rustore	if	rustore/legal/privacy.*	1	Данные офлайн-версии
+rustore	if	rustore/legal/terms.*	1	Условия продаж Android
+rustore	if	rustore/legal/return.*	1	Возвраты с внешней кассы
+rustore	if	rustore/ads/verification.md	1	Рекламная сеть Android
+rustore	if	rustore/ads/app-ads.txt	1	Подтверждённый продавец РСЯ

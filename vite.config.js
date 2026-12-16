@@ -11,7 +11,8 @@ export default defineConfig(({ mode }) => ({
       generateBundle() {
         if (mode !== 'site') return
         for (const [fileName, source] of [
-          ['preview.png', 'cover.png'],
+          ['preview.png', 'snippet-1120.png'],
+          ['app-icon.png', 'icon.png'],
           ['favicon.png', 'favicon-32.png'],
         ]) {
           this.emitFile({
@@ -29,6 +30,10 @@ export default defineConfig(({ mode }) => ({
             throw Error('GAME_WEB_ORIGIN должен быть HTTPS origin')
           const meta = [
             '<link rel="icon" href="/favicon.png">',
+            '<link rel="apple-touch-icon" href="/app-icon.png">',
+            '<meta property="og:image:width" content="1120">',
+            '<meta property="og:image:height" content="630">',
+            '<meta property="og:image:alt" content="Автомобиль на неоновой трассе">',
             '<meta property="og:type" content="website">',
             '<meta property="og:title" content="Неоновый заезд">',
             '<meta property="og:description" content="Откройте 500 трасс и обгоните призрака своего лучшего заезда.">',

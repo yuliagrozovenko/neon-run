@@ -91,9 +91,46 @@ export function site(env) {
 }
 
 // Публичная памятка — только поля витрины. Условия и каналы поддержки задаёт владелец.
+const quote = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const style =
+  '<style>body{margin:0 auto;padding:24px;max-width:660px;color:#faf8ff;background:#100b24;font:18px/1.5 system-ui;overflow-wrap:anywhere}h2,strong{color:#7ef0ff}article{padding:0 18px 16px;margin:12px 0;border:1px solid #6f5294;border-radius:20px}a{color:#ff9bd1}p{white-space:pre-line}</style>'
+const header =
+  '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+const nav =
+  '<nav><a href="/shop">Гараж</a> · <a href="/privacy">Данные</a> · <a href="/terms">Условия</a> · <a href="/support">Поддержка</a></nav><p><a href="/">Назад в игру</a></p></html>'
+
+export function infoPage(env, web, route) {
+  check(web, 404)
+  const contact = env.WEB_SUPPORT?.trim() || 'Контакт не указан'
+  const pages = {
+    '/privacy': ['Обработка данных', env.WEB_PRIVACY?.trim() || 'Документ не опубликован.'],
+    '/terms': ['Условия и возврат', env.WEB_TERMS?.trim() || 'Продажи не открыты.'],
+    '/support': [
+      'Поддержка',
+      'В гостевом режиме прогресс хранится только в этом браузере. На другом устройстве войдите тем же способом. Для личного кода нужна сохранённая копия кода. Не передавайте код поддержке. В гараже можно восстановить подтверждённые покупки своего профиля. При обращении укажите товар, номер заказа и дату, без данных карты.',
+    ],
+  }
+  check(Object.hasOwn(pages, route), 404)
+  const [title, body] = pages[route]
+  return (
+    header +
+    '<title>' +
+    title +
+    ' · Неоновый заезд</title>' +
+    style +
+    '<h1>' +
+    title +
+    '</h1><p>' +
+    quote(body) +
+    '</p><h2>Поддержка</h2><p>' +
+    quote(contact) +
+    '</p>' +
+    nav
+  )
+}
+
 export function shopPage(env, web) {
   check(web, 404)
-  const quote = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   const prices = web.publicPrices
   const goods = [PRODUCT, EFFECT]
     .map(
@@ -108,8 +145,9 @@ export function shopPage(env, web) {
     )
     .join('')
   return (
-    '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Гараж · Неоновый заезд</title>' +
-    '<style>body{margin:0 auto;padding:24px;max-width:660px;color:#faf8ff;background:#100b24;font:18px/1.5 system-ui;overflow-wrap:anywhere}h2,strong{color:#7ef0ff}article{padding:0 18px 16px;margin:12px 0;border:1px solid #6f5294;border-radius:20px}a{color:#ff9bd1}p{white-space:pre-line}</style>' +
+    header +
+    '<title>Гараж · Неоновый заезд</title>' +
+    style +
     '<h1>Неоновый заезд · Гараж</h1><p>Все трассы доступны без покупок. Оформление машины действует бессрочно только в оплатившем профиле сайта, не в социальных сетях. После подтверждения Робокассой откройте «Восстановить покупки» в гараже.</p>' +
     goods +
     '<h2>Продавец и поддержка</h2><p>' +
@@ -121,7 +159,8 @@ export function shopPage(env, web) {
     quote(env.WEB_TERMS || 'Оплата недоступна.') +
     '</p>' +
     '<h2>Данные</h2><p>' +
-    quote(env.WEB_PRIVACY || 'Внешний вход отключён.') +
-    '</p><a href="/">Назад в игру</a></html>'
+    quote(env.WEB_PRIVACY || 'Документ не опубликован.') +
+    '</p>' +
+    nav
   )
 }
