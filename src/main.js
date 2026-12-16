@@ -5,6 +5,9 @@ import { scene } from './scene.js'
 import { chapter, clamp } from './campaign.js'
 import { objective } from './circuits.js'
 import { ghostAt, lapRecorder, lapTime, personalBest, saveBest, timeGap, trackReplay } from './replay.js'
+import { drivingLog, androidNavigation } from './android-race.js'
+const android = import.meta.env.MODE === 'rustore' || import.meta.env.MODE === 'rustore-demo'
+let journal
 const options = {
   title: 'Неоновый заезд',
   map: 'Выбор трассы',
@@ -85,6 +88,12 @@ function load(level) {
   const best = daily ? null : personalBest(device, scope, track)
   reference = sprint ? sprint.ghost(best) : best
   recorder = track && lapRecorder(track)
+  if (android) {
+    journal = !daily && !sprint ? drivingLog(track || trackReplay(state)) : null
+    const restored = journal?.restore(app.data.run, state, recorder)
+    $('go').classList.toggle('resume-race', !!restored)
+    $('go').innerHTML = restored ? 'Продолжить' : 'Старт <span>❯❯</span>'
+  }
   ready = true
   dtBank = 0
   textUntil = 0
@@ -137,6 +146,19 @@ app.attach({
   ghostControl: () => (reference && !calm.matches ? showGhost : null),
   toggleGhost: () => (showGhost = !showGhost),
 })
+if (android) {
+  options.help = options.help.replace('нажмите S или ↓', 'удерживайте кнопку «Тормоз» над нитро, S или ↓')
+  function checkpoint() {
+    if (!journal || ready || state.result) return
+    app.data.run = journal.snapshot()
+    app.save(true)
+  }
+  androidNavigation(app, reset, checkpoint)
+  // Запись только во время заезда. Таймер не влияет на физику.
+  setInterval(() => {
+    if (app.active) checkpoint()
+  }, 2000)
+}
 addEventListener('keydown', (e) => {
   if ($('modal').open || e.repeat) return
   if (
@@ -153,7 +175,7 @@ addEventListener('keydown', (e) => {
   keys.add(e.code)
 })
 addEventListener('keyup', (e) => keys.delete(e.code))
-for (const id of ['left', 'right', 'nitro']) {
+for (const id of android ? ['left', 'right', 'nitro', 'brake'] : ['left', 'right', 'nitro']) {
   const el = $(id)
   el.onpointerdown = (e) => {
     e.preventDefault()
@@ -280,9 +302,11 @@ function frame(now) {
       boost: keys.has('Space') || ids.includes('nitro'),
       brake: keys.has('KeyS') || keys.has('ArrowDown'),
     }
+    if (android && ids.includes('brake')) inputs.brake = true
     dtBank += dt
     while (dtBank >= 1 / 90) {
       const capture = recorder && !state.result
+      if (android && !state.result) journal?.add(inputs)
       step(state, inputs, 1 / 90, emit)
       if (capture) recorder.capture(state)
       dtBank -= 1 / 90
