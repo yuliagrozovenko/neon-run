@@ -16,14 +16,16 @@ await mkdir('dist', { recursive: true })
 
 // Игровая страница не меняется. В отдельном профиле открываем нужную трассу и рулём идём к следующей арке.
 async function capture(level, name, frames, format) {
-  const mobile = format === 'mobile'
-  const video = format === 'video'
+  const mobile = format === 'mobile' || format === 'portrait'
+  const video = format === 'video' || format === 'portrait'
   const page = await browser.newPage({
     viewport: mobile
       ? { width: 360, height: 640 }
-      : video
-        ? { width: 960, height: 540 }
-        : { width: 1280, height: 720 },
+      : format === 'vk'
+        ? { width: 1200, height: 600 }
+        : video
+          ? { width: 1280, height: 720 }
+          : { width: 1280, height: 720 },
     hasTouch: mobile,
     isMobile: mobile,
     deviceScaleFactor: mobile ? 2 : 1,
@@ -143,12 +145,18 @@ async function capture(level, name, frames, format) {
   }
 }
 try {
-  if (process.argv.includes('--video')) await capture(1, 'gameplay.mp4', fps * seconds, 'video')
-  else {
+  if (process.argv.includes('--video')) {
+    await capture(1, 'gameplay.mp4', fps * seconds, 'video')
+    await capture(1, 'portrait.mp4', fps * seconds, 'portrait')
+  } else {
     await capture(1, 'action.jpg', 140, 'desktop')
     await capture(182, 'gameplay.jpg', 201, 'desktop')
     await capture(161, 'mobile.jpg', 132, 'mobile')
     await capture(1, 'mobile-2.jpg', 100, 'mobile')
+    await capture(241, 'mobile-3.jpg', 154, 'mobile')
+    await capture(482, 'desktop-3.jpg', 133, 'desktop')
+    for (const [i, n] of [1, 161, 182, 241, 482].entries())
+      await capture(n, 'vk-0' + (i + 1) + '.jpg', 103 + i * 10, 'vk')
   }
 } finally {
   await browser.close()

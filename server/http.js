@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { check, parseFields, Failure, createService } from './service.js'
-import { site } from './web.js'
+import { webAccess } from './browser.js'
+import { site, shopPage } from './web.js'
 import { createOrders } from './orders.js'
 
 export function application(env, options = {}) {
@@ -14,7 +15,9 @@ export function application(env, options = {}) {
           mode: env.VK_MODE,
         })
       : null
-  const service = createService(env, { ...options, web: site(env), legacy })
+  const web = site(env)
+  const service = createService(env, { ...options, web, legacy })
+  const access = webAccess(env, service, options)
   const server = createServer(async (req, res) => {
     const [route, query] = req.url.split('?')
     const ok = route === '/api/ok/callback',
@@ -24,6 +27,17 @@ export function application(env, options = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     const json = (data) => res.end(JSON.stringify(data))
     try {
+      if (route === '/shop' && req.method === 'GET') {
+        const html = shopPage(env, web)
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+        )
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        return res.end(html)
+      }
+      if (['/api/web/oauth/yandex', '/api/web/oauth/vk'].includes(route))
+        return await access.callback(req, res, route, query)
       if (ok) {
         check(req.method === 'GET' && query && req.url.split('?').length === 2, 405)
         return json(service.okCallback(parseFields(query)))
@@ -65,16 +79,30 @@ export function application(env, options = {}) {
               .includes('vk:' + (p.user_id || p.vk_user_id)),
             403
           )
+        if (
+          env.VK_DISABLE_NEW_ORDERS === 'yes' &&
+          route === '/api/vk/order' &&
+          p.notification_type?.startsWith('get_item')
+        )
+          return json({ error: { error_code: 20, error_msg: 'Sales paused', critical: true } })
         if (route === '/api/vk/order') return json(legacy.callback(p))
         const value = legacy.entitlement(p)
         check(value, 403)
         return json(value)
       }
-      check(/^\/api\/game\/(session|web-session|state|save|checkout|withdraw)$/.test(route), 404)
+      check(
+        /^\/api\/game\/(session|web-session|web-current|web-logout|web-start|history|state|save|checkout|withdraw)$/.test(
+          route
+        ),
+        404
+      )
       const data = JSON.parse(raw)
       check(data && typeof data === 'object' && !Array.isArray(data))
       const token = /^Bearer ([A-Za-z0-9_-]{32})$/.exec(req.headers.authorization || '')?.[1]
-      return json(service.api(route.split('/').pop(), data, token))
+      const op = route.split('/').pop()
+      if (op.startsWith('web-') || op === 'history' || (op !== 'session' && !token))
+        return json(access.api(req, res, op, data))
+      return json(service.api(op, data, token))
     } catch (e) {
       const known = e instanceof Failure
       if (ok) {

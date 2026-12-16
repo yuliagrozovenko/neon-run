@@ -73,7 +73,8 @@ export async function session(options) {
       game = value
       load(true)
       sdk.ready()
-      if (sdk.web && location.hash === '#store') shop(menu, 'Проверьте статус покупки')
+      if (sdk.notice) shop(menu, sdk.notice)
+      else if (sdk.web && location.hash === '#store') shop(menu, 'Проверьте статус покупки')
       sync()
     },
   }

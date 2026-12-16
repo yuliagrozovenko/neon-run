@@ -510,8 +510,14 @@ test('Yandex: a lost consume reply keeps the confirmed reserve spendable once, n
   assert.equal(await reopened.withdraw(profile), true)
   assert.equal(await reopened.withdraw(profile), false)
   assert.equal(profile[BALANCE], fresh()[BALANCE] + 100)
-  assert.equal(await reopened.restore(), false)
+  assert.equal(await reopened.restore(), true)
+  assert.equal(reopened.pending, false)
+  assert.equal(data.s_order, null)
   assert.equal(reopened.reserve, 0)
+  assert.deepEqual(calls, [ids[2]])
+  assert.equal(data.s_reserve.seen.length, 1)
+  assert.equal(await reopened.restore(), true)
+  assert.equal(await reopened.withdraw(profile), false)
   assert.deepEqual(calls, [ids[2]])
 })
 
@@ -581,7 +587,7 @@ test('Yandex retries consumption only after a durable save and never grants one 
   }
   const pay = {
     getCatalog: async () => [],
-    getPurchases: async () => [receipt, { productID: EFFECT }],
+    getPurchases: async () => [receipt, { productID: EFFECT, purchaseToken: 'permanent' }],
     consumePurchase: async (token) => {
       assert.equal(token, receipt.purchaseToken)
       assert.equal(data.s_reserve.balance, 500)
@@ -621,7 +627,13 @@ test('website profile and Robokassa require a signed Result, not a return from t
   const first = s.api('web-session', { create: true })
   settings.RK_TEST_PROFILE = digest(first.key)
   const { token } = s.api('web-session', { key: first.key })
-  const details = { sku: PRODUCT, price: 99, email: 'test@example.invalid', consent: true }
+  const details = {
+    sku: PRODUCT,
+    price: 99,
+    email: 'test@example.invalid',
+    consent: true,
+    recoverySaved: true,
+  }
   assert.throws(() => s.api('checkout', { ...details, consent: false }, token))
   const { form } = s.api('checkout', details, token)
   const { InvId, Shp_order } = form
@@ -636,4 +648,109 @@ test('website profile and Robokassa require a signed Result, not a return from t
   assert.equal(s.webResult(p), 'OK' + InvId)
   assert.deepEqual(s.api('web-session', { key: first.key }).state.owned, [PRODUCT])
   assert.deepEqual(enter().state.owned, [])
+})
+test('late confirmations survive a price freeze, OK and VK each grant once; confirmed OK refunds stay final', (t) => {
+  const local = { ...env }
+  const { s, vk, ok, tick } = setup(t, local)
+  const a = s.api('checkout', { sku: ids[2], price: 3 }, vk.token).item
+  const b = s.api('checkout', { sku: ids[2], price: 21 }, ok.token).item
+  s.vkCallback(vkNotice(a))
+  s.vkCallback(okQuote(b))
+  local.VK_DISABLE_NEW_ORDERS = 'yes'
+  tick(7200000)
+  assert.deepEqual(s.api('state', {}, vk.token).prices, {})
+  assert.throws(() => s.api('checkout', { sku: ids[2], price: 21 }, ok.token))
+  for (let i = 0; i < 2; i++) {
+    s.vkCallback(
+      vkNotice(a, {
+        notification_type: 'order_status_change_test',
+        item_id: ids[2],
+        item_price: '3',
+        status: 'chargeable',
+      })
+    )
+    assert.equal(s.okCallback(okNotice(b)), true)
+  }
+  for (const u of [vk, ok]) assert.equal(s.api('state', {}, u.token).reserve, 100)
+  const row = { order: b, transaction: okNotice(b).transaction_id, price: 21, sku: ids[2] }
+  assert.throws(() => s.recordOkRefund({ ...row, price: 3 }))
+  s.recordOkRefund(row)
+  s.recordOkRefund(row)
+  assert.throws(() => s.okCallback(okNotice(b)))
+  assert.equal(s.api('state', {}, ok.token).reserve, 0)
+  assert.equal(s.api('state', {}, vk.token).reserve, 100)
+})
+test('Yandex: incomplete receipt cannot grant a permanent product on purchase or on restore', async () => {
+  const { client, pay, receipts, connect } = yandexFixture()
+  pay.purchase = async ({ id, developerPayload }) => ({ productID: id, developerPayload })
+  await connect()
+  assert.equal(await client.buy(EFFECT), false)
+  assert.ok(client.pending)
+  receipts.push({ productID: EFFECT })
+  await assert.rejects(client.restore())
+  assert.equal(client.effect, false)
+  assert.equal(client.pending, true)
+})
+test('legacy VK entitlements cannot move from a tester to a live profile', (t) => {
+  const service = createService(env, { clock: () => now, legacy: { has: () => true } })
+  t.after(() => service.close())
+  assert.deepEqual(service.api('session', { launch: launch('vk', '42') }).state.owned, [PRODUCT])
+  assert.deepEqual(service.api('session', { launch: launch('vk', '89') }).state.owned, [])
+  assert.deepEqual(service.api('session', { launch: launch('ok', '42') }).state.owned, [])
+})
+test('Yandex: manual reconciliation needs a durable credit in BOTH records and no conflicting receipt', async () => {
+  const { client: p, pay, player, calls, data, receipts, connect } = yandexFixture()
+  const original = pay.consumePurchase
+  let prior
+  pay.consumePurchase = async (token) => {
+    prior = structuredClone(receipts.at(-1))
+    await original(token)
+    throw Error('lost acknowledgement')
+  }
+  await connect()
+  assert.equal(await p.buy(ids[2]), false)
+  const { getData } = player
+  player.getData = async () => ({ ...data, s_order: null })
+  assert.equal(await p.restore(), false)
+  player.getData = async () => ({ ...data, s_reserve: { balance: 0, seen: [] } })
+  assert.equal(await p.restore(), false)
+  player.getData = getData
+  receipts.push({ ...prior, developerPayload: 'different' })
+  assert.equal(await p.restore(), false)
+  receipts.pop()
+  assert.equal(await p.restore(), true)
+  assert.equal(p.reserve, 100)
+  assert.equal(data.s_order, null)
+  assert.equal(calls.length, 1)
+  receipts.push(prior)
+  pay.consumePurchase = original
+  assert.equal(await p.restore(), true)
+  assert.equal(p.reserve, 100)
+  assert.equal(calls.length, 1)
+  assert.equal(await p.buy(ids[2]), true)
+  assert.equal(p.reserve, 200)
+  assert.equal(calls.length, 2)
+})
+test('OK: a signed late payment can settle before the first login on the updated service', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const dir = mkdtempSync(join(tmpdir(), 'neon-ok-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const local = { ...env, VK_DATABASE: join(dir, 'fixture.sqlite') }
+  const before = createService(local, { clock: () => now })
+  const { token } = before.api('session', { launch: launch('ok') })
+  const { item } = before.api('checkout', { sku: ids[2], price: 21 }, token)
+  before.vkCallback(okQuote(item))
+  before.close()
+  // Имитируем установку 1.3: только в новой одноразовой БД нет таблицы привязок.
+  const fixture = new DatabaseSync(local.VK_DATABASE)
+  fixture.exec('DROP TABLE ok_bindings')
+  fixture.close()
+  const after = createService({ ...local, VK_DISABLE_NEW_ORDERS: 'yes' }, { clock: () => now })
+  t.after(() => after.close())
+  assert.equal(after.okCallback(okNotice(item)), true)
+  assert.equal(after.okCallback(okNotice(item)), true)
+  assert.equal(after.api('session', { launch: launch('ok') }).state.reserve, 100)
 })

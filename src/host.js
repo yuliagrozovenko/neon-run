@@ -1,9 +1,9 @@
-import { BALANCE, GAME, PRODUCT, ids } from './product.js'
+import { BALANCE, PRODUCT, ids } from './product.js'
 import { applyStore, lockMarket } from './market.js'
 
-const savedKey = GAME + '_web_profile'
-export async function request(route, data = {}, token) {
+export async function request(route, data = {}, token, stamp) {
   const headers = { 'content-type': 'application/json' }
+  if (stamp) headers['x-neon-session'] = stamp
   if (token) headers.authorization = 'Bearer ' + token
   const response = await fetch('/api/game/' + route, {
     method: 'POST',
@@ -26,51 +26,43 @@ function bounded(promise, ms) {
 }
 export async function host(p, bridge, params, readSave) {
   // Явные режимы исключают чужую оплату из сборки. Вне Vite режим определяет тестовый Bridge.
-  const web = import.meta.env?.MODE === 'site' || (import.meta.env?.MODE !== 'vk-paid' && !bridge)
+  const web = import.meta.env?.MODE === 'site' || (import.meta.env?.MODE === undefined && !bridge)
   const signed =
     params && new URLSearchParams([...params].filter(([k]) => k === 'sign' || k.startsWith('vk_')))
   let session
   if (web) {
-    const key = localStorage.getItem(savedKey)
-    p.web = true
-    p.service = 'Сайт'
-    p.signIn = async (code) => {
-      const x = await request('web-session', code ? { key: code } : { create: true })
-      localStorage.setItem(savedKey, x.key)
-      location.reload()
-    }
-    if (!key) return
-    p.web = false
-    session = await request('web-session', { key })
-    p.web = true
-    p.code = key
-    p.logout = () => {
-      localStorage.removeItem(savedKey)
-      location.reload()
-    }
+    const { account, profilePanel } = await import('./site-account.js')
+    session = await account(p, request)
+    p.profilePanel = profilePanel
+    if (!session) return
   } else {
     if (!signed.has('sign')) return
     session = await request('session', { launch: signed.toString() })
   }
   const { token, state } = session
   let revision = session.revision
-  const canOrder =
-    web ||
-    (await bounded(
-      Promise.resolve()
-        .then(() => bridge.supportsAsync('VKWebAppShowOrderBox'))
-        .catch(() => false),
-      1500
-    )) === true
-  const api = (method, data) => request(method, data, token)
+  const canOrder = web
+    ? !!(p.linked?.length || p.code)
+    : import.meta.env?.MODE !== 'ok' &&
+      (await bounded(
+        Promise.resolve()
+          .then(() => bridge.supportsAsync('VKWebAppShowOrderBox'))
+          .catch(() => false),
+        1500
+      )) === true
+  const api = (method, data) => request(method, data, token, session.stamp)
   const data = readSave(session.profile)
   if (session.profile && !data) throw Error('Unrecognized save')
-  if (web) {
-    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(p.code))
-    p.identity = 'site_' + Array.from(new Uint8Array(bytes), (v) => v.toString(16).padStart(2, '0')).join('')
-    p.authorized = true
-  } else p.identity += '_' + signed.get('vk_app_id') + (state.test ? '_test' : '')
-  if (data || web || state.test) {
+  if (!web) {
+    const ok = signed.get('vk_client') === 'ok'
+    if (state.network !== (ok ? 'ok' : 'vk')) throw Error('Unexpected network')
+    p.identity +=
+      '_' +
+      signed.get('vk_app_id') +
+      (ok ? '_' + signed.get('vk_ok_app_id') + '_' + signed.get('vk_ok_user_id') : '') +
+      (state.test ? '_test' : '')
+  }
+  if (data || web || state.test || state.network === 'ok') {
     p.remote = data
     // Собственный профиль (или отдельная тестовая среда) заменяет SDK-снимок, а не дополняет его.
     p.progressBlocked = false
@@ -81,6 +73,7 @@ export async function host(p, bridge, params, readSave) {
     if (p.conflict) return
     try {
       const r = await api('save', { revision, profile })
+      p.importGuest = null
       p.revision = revision = r.revision
     } catch (e) {
       if ([409, 401].includes(e.status)) p.conflict = true
@@ -91,6 +84,7 @@ export async function host(p, bridge, params, readSave) {
     p.reserve = s.reserve
     p.test = s.test
     p.pending = s.pending
+    if (web) p.purchases = null
     const unit = web ? '₽' : s.network === 'ok' ? 'ОК' : null
     const offers = ids
       .filter((id) => canOrder && s.prices[id])
@@ -134,6 +128,7 @@ export async function host(p, bridge, params, readSave) {
       f.submit()
       return false
     }
+    if (import.meta.env?.MODE === 'ok') return false
     let receipt
     try {
       receipt = await bounded(bridge.send('VKWebAppShowOrderBox', { type: 'item', item: sale.item }), 120000)
