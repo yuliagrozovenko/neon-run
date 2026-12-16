@@ -869,3 +869,59 @@ dialog .sprint-brief {
     gap: 8px;
   }
 }
+
+/* В почти квадратном окне между обычными стрелками и нитро не умещается трёхзначная скорость.
+   Оставляем кнопки от 44 px и выносим приборы из зоны машины в нижнюю строку. */
+@media (max-width: 440px) and (max-height: 530px) {
+  .steer,
+  .speed,
+  #nitro {
+    bottom: max(2vh, var(--safe-bottom));
+  }
+  .steer {
+    gap: 7px;
+  }
+  .steer button {
+    width: 44px;
+    height: 44px;
+    font-size: 39px;
+  }
+  .speed {
+    left: calc(50% + 11px);
+    bottom: max(3vh, calc(var(--safe-bottom) + 4px));
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .speed b {
+    font-size: 20px;
+  }
+  #health {
+    margin: 4px 0 0;
+    gap: 4px;
+  }
+  #health span {
+    width: 13px;
+    height: 6px;
+  }
+  #nitro {
+    width: 72px;
+    padding: 0 6px;
+    height: 44px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 340px) {
+  dialog {
+    padding-inline: 14px;
+  }
+  .pages b {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .levels {
+    gap: 5px;
+  }
+  .levels button {
+    padding-inline: 2px;
+  }
+}

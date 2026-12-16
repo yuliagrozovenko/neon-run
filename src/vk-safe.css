@@ -22,3 +22,78 @@ header {
 #nitro {
   right: max(4vw, calc(var(--safe-right) + 9px));
 }
+
+/* Учитываем высоту системной панели и в крупных альбомных окнах. */
+@media (orientation: landscape) and (min-height: 501px) {
+  .steer {
+    bottom: max(4vh, var(--safe-bottom));
+  }
+  #nitro {
+    bottom: max(5vh, var(--safe-bottom));
+  }
+  .speed {
+    bottom: max(3.2vh, var(--safe-bottom));
+  }
+}
+
+/* Положение приборов отсчитываем от свободной полосы, не от центра экрана.
+   При вырезе слева и панели справа поля могут отличаться. */
+@media (max-width: 470px) and (max-height: 530px) {
+  #dash {
+    --steer-edge: max(4vw, calc(var(--safe-left) + 4px));
+    --nitro-edge: max(4vw, calc(var(--safe-right) + 5px));
+    --free-width: calc(100vw - var(--steer-edge) - var(--nitro-edge));
+    --nitro-width: clamp(58px, calc(var(--free-width) - 172px), 72px);
+  }
+  .steer {
+    gap: 7px;
+    left: var(--steer-edge);
+  }
+  .steer button {
+    width: 44px;
+    height: 44px;
+    font-size: 39px;
+  }
+  #nitro {
+    width: var(--nitro-width);
+    right: var(--nitro-edge);
+    padding: 0 3px;
+    height: 44px;
+    font-size: 13px;
+  }
+  .speed {
+    left: calc(var(--steer-edge) + (var(--free-width) + 95px - var(--nitro-width)) / 2);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .speed b {
+    font-size: clamp(15px, calc(var(--free-width) - 216px), 20px);
+  }
+  #health {
+    gap: 3px;
+    margin: 4px 0 0;
+  }
+  #health span {
+    width: clamp(11px, calc(var(--free-width) - 219px), 13px);
+    height: 6px;
+  }
+}
+@media (max-width: 530px) {
+  #gate-info {
+    padding-inline: 5px;
+    font-size: clamp(12px, min(3.75vw, 1.9vh), 18px);
+    gap: 0.4em;
+  }
+  #gate-bonus {
+    padding-left: 0.4em;
+  }
+  #gate-lanes {
+    width: 3.8em;
+  }
+}
+@media (max-width: 380px) and (min-height: 531px) {
+  #nitro {
+    padding-inline: 0.5em;
+    font-size: 17px;
+  }
+}

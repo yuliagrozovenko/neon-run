@@ -561,8 +561,14 @@ export async function session(options) {
   window.addEventListener('pagehide', () => audio.sync('off', api.data))
   addEventListener('keydown', (e) => {
     audioUnlock(e)
+    // Первое нажатие Escape открывает меню. Без отмены штатного действия
+    // браузер тем же нажатием тут же закрывает только что открытый dialog.
+    if (e.key === 'Escape' && e.repeat) e.preventDefault()
     if (modal.open || !game || e.repeat || holds.size) return
-    if (e.key === 'Escape' || e.code === 'KeyP') menu()
+    if (e.key === 'Escape' || e.code === 'KeyP') {
+      e.preventDefault()
+      menu()
+    }
     if (e.code === 'KeyM') mute()
   })
   sdk = await connect(hold)
