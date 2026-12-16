@@ -66,7 +66,7 @@ def start(variant):
     owned()
     package = PACKAGE + '.' + variant
     adb('install', '-r', str(OUT / ('NeonRun-' + variant + '.apk')))
-    shell('am', 'start', '-W', '-n', package + '/' + PACKAGE + '.MainActivity')
+    print('Launch', package, shell('am', 'start', '-W', '-n', package + '/' + PACKAGE + '.MainActivity'), flush=True)
     return package
 
 
@@ -74,12 +74,52 @@ def capture(name):
     (SCREEN / (name + '.png')).write_bytes(adb('exec-out', 'screencap', '-p'))
 
 
+def dump():
+    # Каждый раз отдельное имя: при ошибке не подхватим устаревшие координаты.
+    path = '/sdcard/neon-' + str(time.monotonic_ns()) + '.xml'
+    try:
+        result = adb('shell', 'uiautomator', 'dump', path)
+        print('uiautomator rc=0:', result.decode(errors='replace').strip()[:300], flush=True)
+        return adb('exec-out', 'cat', path)
+    except subprocess.CalledProcessError as error:
+        print('UI dump/read rc=', error.returncode, (error.output or b'')[:300], flush=True)
+        return b''
+
+
+def diagnose(package, name):
+    # Только наш одноразовый AVD, даже если игра не загрузилась.
+    owned()
+    capture(name)
+    focus = [line.strip() for line in shell('dumpsys', 'window').splitlines()
+             if 'mCurrentFocus=' in line or 'mFocusedApp=' in line]
+    print('Window:', focus, 'expected:', package, flush=True)
+    (SCREEN / (name + '-window.txt')).write_text('\n'.join(focus), encoding='utf-8')
+    xml = dump()
+    if xml:
+        (SCREEN / (name + '.xml')).write_bytes(xml)
+    # Не выгружаем общий буфер устройства: только ошибки процесса игры.
+    try:
+        pid = shell('pidof', '-s', package)
+    except subprocess.CalledProcessError:
+        print('App process not running:', package, flush=True)
+        return
+    if pid.isdigit():
+        try:
+            lines = shell('logcat', '-d', '-v', 'brief', '--pid=' + pid, '-t', '100',
+                          'AndroidRuntime:E', 'chromium:W', 'WebViewFactory:W', '*:S')
+        except subprocess.CalledProcessError:
+            print('App log unavailable', flush=True)
+            return
+        lines = re.sub(r'(?i)https?://\S+|(?:token|secret|password|authorization)\s*[:=].*',
+                       '[redacted]', lines)[:6000]
+        (SCREEN / (name + '-runtime.txt')).write_text(lines, encoding='utf-8')
+        print('App diagnostics:', lines, flush=True)
+
+
 def visible(package, text, tap=False):
     for _ in range(8):
         time.sleep(0.5)
-        if 'dumped to' not in shell('uiautomator', 'dump', '/sdcard/neon-window.xml').lower():
-            continue
-        output = adb('exec-out', 'cat', '/sdcard/neon-window.xml')
+        output = dump()
         start = output.find(b'<hierarchy')
         end = output.find(b'</hierarchy>')
         if start < 0 or end < 0:
@@ -95,6 +135,7 @@ def visible(package, text, tap=False):
                     shell('input', 'tap', str((a+c)//2), str((b+d)//2))
                 print('OK', text, flush=True)
                 return
+    diagnose(package, 'failed')
     raise AssertionError('Нет элемента: ' + text)
 
 
@@ -102,6 +143,8 @@ def main():
     boot()
     SCREEN.mkdir(exist_ok=True)
     qa = start('qa')
+    time.sleep(2)
+    diagnose(qa, '00-launch')
     visible(qa, 'Старт')
     capture('01-splash')
     visible(qa, 'Старт', tap=True)
