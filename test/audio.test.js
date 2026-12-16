@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { enginePlan, raceAudio, tonePlan } from '../src/audio.js'
+import { enginePlan, raceAudio, renderVoice, tonePlan } from '../src/audio.js'
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 test('engine gains and filtering follow speed, nitro, braking and different districts', () => {
@@ -84,6 +84,25 @@ function fakeContext() {
     },
   }
 }
+
+test('each voice reaches silence before its scheduled stop, including filtered noise', () => {
+  for (const note of tonePlan('contact')) {
+    const ctx = fakeContext()
+    const amp = ctx.createGain()
+    const ramps = []
+    amp.gain.linearRampToValueAtTime = (gain, at) => ramps.push({ gain, at })
+    ctx.createGain = () => amp
+    let stop
+    const source = ctx.createOscillator()
+    source.stop = (at) => (stop = at)
+    ctx.createOscillator = ctx.createBufferSource = () => source
+    ctx.currentTime = 2
+    renderVoice(ctx, ctx.destination, {}, { ...note, delay: 0.3 })
+    const end = ramps.at(-1)
+    assert.equal(end.gain, 0)
+    assert.ok(end.at > 2.3 + note.length && end.at < stop)
+  }
+})
 
 test('controller is gesture-gated, switches buses independently and cleans up terminal notes', async () => {
   const ctx = fakeContext()

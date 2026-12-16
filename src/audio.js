@@ -96,6 +96,9 @@ export function renderVoice(ctx, out, noise, note, onEnd = () => {}) {
     amp.gain.linearRampToValueAtTime(note.gain * 0.43, now + note.length * 0.72)
   }
   amp.gain.exponentialRampToValueAtTime(0.0001, now + note.length)
+  // Экспонента не может дойти до нуля. Гасим и остаток до остановки источника:
+  // иначе на границе блока DSP последний сэмпл иногда обрывался ненулевым.
+  amp.gain.linearRampToValueAtTime(0, now + note.length + 0.003)
   const disconnect = () => {
     source.onended = null
     source.disconnect()

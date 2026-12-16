@@ -14,6 +14,9 @@ async function checkLayout(p, level, start = false) {
       ]
     : [
         [320, 568, 0, 0],
+        [321, 320, 0, 0],
+        [350, 340, 0, 0],
+        [390, 390, 44, 28],
         [568, 320, 0, 0],
         [390, 844, 0, 0],
         [844, 390, 0, 0],
@@ -206,7 +209,46 @@ async function checkCupDistricts(open) {
   assert.equal(checks.size, 6, 'Не различаются сцены новых трасс')
 }
 
+// Проверяем именно кадр, который браузер отдаст сразу после ResizeObserver.
+// Поздний снимок через 150 мс не обнаруживает чёрную вспышку.
+async function checkResize(open) {
+  const page = await open('offline', { viewport: { width: 320, height: 568 } })
+  try {
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      const canvas = document.querySelector('#scene')
+      window.paintedSizes = []
+      const observer = new ResizeObserver(() => {
+        const context = canvas.getContext('2d')
+        const pixel = context.getImageData(5, 5, 1, 1).data
+        window.paintedSizes.push([canvas.width, canvas.height, pixel[0] + pixel[1] + pixel[2]])
+      })
+      observer.observe(canvas)
+    })
+    for (const [width, height] of [
+      [568, 320],
+      [320, 450],
+      [320, 568],
+    ]) {
+      await page.setViewportSize({ width, height })
+      await page.waitForFunction(
+        ([w, h]) => window.paintedSizes.some(([x, y]) => x === w && y === h),
+        [width, height],
+        { polling: 'raf' }
+      )
+    }
+    const samples = await page.evaluate(() => window.paintedSizes)
+    assert.ok(
+      samples.every(([, , rgb]) => rgb > 0),
+      'Пустая сцена после поворота: ' + JSON.stringify(samples)
+    )
+  } finally {
+    await page.close()
+  }
+}
+
 export async function checkRace(open) {
+  await checkResize(open)
   await checkCorridor(open)
   for (const level of [1, 80, 160]) {
     const p = await open('web', {

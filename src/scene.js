@@ -59,15 +59,22 @@ export async function scene(canvas) {
     }
     return filtered
   }
-  let road, floor, paintedDistrict
+  let road, floor, paintedDistrict, lastFrame
   function resize() {
+    const nextRatio = Math.min(2, devicePixelRatio)
+    const width = canvas.clientWidth
+    const height = canvas.clientHeight
+    if (!width || !height || (w === width && h === height && ratio === nextRatio)) return
     road = floor = null
-    ratio = Math.min(2, devicePixelRatio)
-    w = canvas.clientWidth
-    h = canvas.clientHeight
+    ratio = nextRatio
+    w = width
+    h = height
     canvas.width = w * ratio
     canvas.height = h * ratio
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+    // Изменение размера стирает Canvas уже после requestAnimationFrame.
+    // Восстанавливаем сцену до показа кадра, не продвигая физику и музыку.
+    if (lastFrame) paint(...lastFrame)
   }
   new ResizeObserver(resize).observe(canvas)
   resize()
@@ -341,7 +348,12 @@ export async function scene(canvas) {
   }
   let ribbon
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  return (s, skin, ready, now, aurora, ghost = null) => {
+  return (...frame) => {
+    lastFrame = frame
+    paint(...frame)
+  }
+  function paint(s, skin, ready, now, aurora, ghost = null) {
+    if (!w || !h) return
     const district = districts[s.biome]
     const time = reduced.matches ? 0 : now * 0.001
     const mobile = w / h < 1
@@ -349,9 +361,11 @@ export async function scene(canvas) {
     const playerY = h * (ready ? (mobile ? 0.74 : 0.816) : mobile ? 0.767 : 0.84)
     const radius = Math.min(w * 0.61, h * 0.92)
     const heading = curve(s, s.d + 65)
+    // Все точки вдали ориентированы по одному сечению, заново считаем его на каждом кадре.
+    const distant = district ? heading * 0.68 + curve(s, s.d + 180) * 0.32 : heading
     const project = (z) => {
       const f = 11 / (11 + z)
-      const ahead = district ? heading * 0.68 + curve(s, s.d + Math.min(z, 180)) * 0.32 : heading
+      const ahead = district && z < 180 ? heading * 0.68 + curve(s, s.d + z) * 0.32 : distant
       const bend = (1 - f) * Math.min(z / 135, 1) * ahead * radius
       return {
         x: w / 2 + bend - radius * s.x * f * 0.65,
