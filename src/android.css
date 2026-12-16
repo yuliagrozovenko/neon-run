@@ -1,0 +1,34 @@
+#brake {
+  position: absolute;
+  bottom: calc(max(5vh, var(--safe-bottom)) + 74px);
+  right: 4vw;
+  min-height: 44px;
+  padding: 0 0.6em;
+  color: #ffcbdb;
+  background: #100829c9;
+  border: 2px solid currentColor;
+  transform: skewX(-10deg);
+  font: 400 clamp(13px, 2.8vh, 17px) Title;
+  touch-action: none;
+}
+#brake:active {
+  background: #b10d4b;
+  color: white;
+}
+#go.resume-race {
+  letter-spacing: 0;
+  white-space: nowrap;
+  font-size: clamp(13px, 3.8vw, 19px);
+  padding-inline: 8px;
+}
+@media (max-aspect-ratio: 1/1) {
+  #brake {
+    bottom: calc(var(--control-bottom) + var(--control-height) + 10px);
+  }
+}
+@media (max-height: 560px) and (orientation: landscape), (max-height: 440px) {
+  #go.resume-race {
+    width: clamp(120px, 34vw, 190px);
+    font-size: clamp(13px, 2.8vw, 18px);
+  }
+}
