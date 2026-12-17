@@ -152,14 +152,37 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       k,
       clock() - 900000
     )
+    // После показа цены позднее подтверждение возможно и через 15 минут.
+    // Скрываем только ожидающий постоянный товар, не весь магазин навсегда.
+    const prices = { ...u.prices }
+    const awaiting =
+      network === 'web'
+        ? []
+        : db
+            .prepare(
+              "SELECT DISTINCT sku FROM payments WHERE k=? AND status='new' AND quote IS NOT NULL AND amount=0 ORDER BY sku"
+            )
+            .all(k)
+            .map((row) => row.sku)
+    // Незавершённый заказ старого каталога тоже ещё может быть подтверждён.
+    if (
+      network === 'vk' &&
+      scope === mode &&
+      legacy?.awaiting?.(uid) &&
+      !owned.includes(PRODUCT) &&
+      !awaiting.includes(PRODUCT)
+    )
+      awaiting.push(PRODUCT)
+    for (const sku of awaiting) delete prices[sku]
     return {
       owned,
       network,
       test: scope === 'test',
       reserve: profile(k).reserve,
-      prices: network !== 'web' && env.VK_DISABLE_NEW_ORDERS === 'yes' ? {} : u.prices,
+      prices: network !== 'web' && env.VK_DISABLE_NEW_ORDERS === 'yes' ? {} : prices,
       paid: row?.k === k && row.status === 'paid',
       pending: !!pending,
+      awaiting,
     }
   }
   function session(launch) {
@@ -265,7 +288,21 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       if (u.network !== 'web') check(env.VK_DISABLE_NEW_ORDERS !== 'yes', 409)
       check(ids.includes(sku) && Object.hasOwn(u.prices, sku) && u.prices[sku] === price, 409)
       const s = state(u)
-      check(!s.owned.includes(sku) && !s.pending && s.reserve >= 0, 409)
+      check(Object.hasOwn(s.prices, sku) && !s.owned.includes(sku) && !s.pending && s.reserve >= 0, 409)
+      if (u.network !== 'web' && !catalog[sku].amount) {
+        // Два клиента могут начать оплату до первого запроса цены.
+        // Повторяем тот же код, пока его ещё можно предъявить площадке.
+        const existing = get(
+          "SELECT item, price FROM payments WHERE k=? AND sku=? AND status='new' AND quote IS NULL AND created>=? ORDER BY id DESC LIMIT 1",
+          u.k,
+          sku,
+          clock() - 900000
+        )
+        if (existing) {
+          check(existing.price === price, 409)
+          return { item: existing.item }
+        }
+      }
       check(get('SELECT count(*) n FROM payments WHERE k=? AND created>?', u.k, clock() - 60000).n < 12, 429)
       const key = 'g_' + randomBytes(16).toString('hex')
       const provider = [
@@ -338,7 +375,24 @@ export function createService(env, { clock = Date.now, legacy, web } = {}) {
       // заказ из-за задержки подписанного уведомления или новой цены.
       if (quote) check(Object.hasOwn(u.prices, row.sku) && clock() - row.created <= 900000)
       if (quote) {
-        check(row.status === 'new' && !state(u).owned.includes(row.sku))
+        const current = state(u)
+        check(row.status === 'new' && !current.owned.includes(row.sku))
+        if (!row.quote) {
+          check(
+            env.VK_DISABLE_NEW_ORDERS !== 'yes' &&
+              u.prices[row.sku] === row.price &&
+              !current.awaiting.includes(row.sku)
+          )
+          // У старых версий могли остаться параллельные неоплаченные заказы.
+          if (!row.amount)
+            check(
+              !get(
+                "SELECT 1 FROM payments WHERE k=? AND sku=? AND status='new' AND quote IS NOT NULL",
+                row.k,
+                row.sku
+              )
+            )
+        }
         check(
           !get('SELECT 1 FROM payments WHERE provider=? AND quote=? AND item!=?', row.provider, q, row.item)
         )

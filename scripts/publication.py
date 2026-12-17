@@ -17,6 +17,8 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / 'docs/publishing'
 OUT = ROOT / 'dist/NeonRun-publication.zip'
+UPLOAD = ROOT / 'dist/NeonRun-uploads-draft.zip'
+MEDIA = 'qa/evidence/media.tsv'
 PLATFORMS = ('yandex', 'vk', 'ok', 'web', 'rustore')
 DEVICES = ('desktop', 'mobile')
 VERSION = json.loads((ROOT / 'package.json').read_text('utf-8'))['version']
@@ -140,7 +142,9 @@ def cards(dest):
     for label, (lo, hi) in limits.items():
         require(lo <= len(fields[label]) <= hi, label)
     tags = fields['Теги для выбора в кабинете']
-    require(tags == tags.lower() and not tags.endswith('.') and len(tags.split(',')) <= 20, 'Теги')
+    keywords = [tag.strip() for tag in tags.split(',')]
+    require(tags == tags.lower() and not tags.endswith('.') and len(keywords) <= 20
+            and all(keywords) and len(', '.join(keywords)) <= 100, 'Теги с разделителями')
 
     def body(labels):
         return ''.join(f'## {key}\n\n{fields[key]}\n\n' for key in labels)
@@ -212,8 +216,11 @@ def products():
 def populate(dest):
     init(dest, {'platforms': PLATFORMS, 'devices': DEVICES, 'languages': ['ru']}, True)
     for source in (DOC / 'kit').rglob('*'):
+        require(not source.is_symlink(), 'Ссылка в материалах')
         if source.is_file():
-            put(dest, source.relative_to(DOC / 'kit'), source.read_bytes())
+            name = source.relative_to(DOC / 'kit').as_posix()
+            safe_name(name)
+            put(dest, name, source.read_bytes())
     cards(dest)
     put(dest, 'commerce/products.tsv', products())
     for name, file in BUILDS.items():
@@ -248,13 +255,14 @@ def populate(dest):
         put(dest, 'sources/art/' + file, (ROOT / 'src/art' / file).read_bytes())
     put(dest, 'qa/evidence/builds.sha256', ''.join(
         sha((dest / file).read_bytes()) + '  ' + file + '\n' for file in BUILDS))
+    put(dest, MEDIA, media_table(dest))
 
 
 def safe_name(name):
     parts = name.split('/')
     require(not any(p in ('', '.', '..') or p.startswith('.') for p in parts)
             and not re.search(r'[\\:\x00-\x1f]', name)
-            and not re.search(r'(^|/)(server|node_modules|profiles?)(/|$)|\.(key|pem|jks|keystore|p12|db|sqlite|map)$', name, re.I),
+            and not re.search(r'(^|/)(server|node_modules|profiles?)(/|$)|\.(key|pem|jks|keystore|p12|pfx|dpapi|db|sqlite|map)$', name, re.I),
             'Недопустимый путь: ' + name)
 
 
@@ -276,7 +284,7 @@ def game_zip(data):
         unpackable(archive, 100_000_000)
         require('index.html' in archive.namelist() and b'<html' in archive.read('index.html'), 'Нет index.html')
         for file in archive.namelist():
-            require(not file.endswith(('.zip', '.apk', '.aab')), 'Вложенный файл ' + file)
+            require(not file.lower().endswith(('.zip', '.apk', '.aab')), 'Вложенный файл ' + file)
 
 
 def dimensions(data):
@@ -313,9 +321,14 @@ def film(path, name):
 
 def publisher(path, pin):
     require(path.suffix == '.apk' and re.fullmatch('[a-fA-F0-9]{64}', pin), 'Нужны release APK и SHA-256 издателя')
-    signed = run('apksigner', 'verify', '--print-certs', path)
+    signed = run('apksigner', 'verify', '--verbose', '--print-certs', path)
     require(re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$', signed, re.M)
             == [pin.lower()], 'Сертификат не соответствует отпечатку')
+    identities = re.findall(r'^Signer #\d+ certificate DN: (.+)$', signed, re.M)
+    require(len(identities) == 1 and not re.search(
+        r'Android\s+Debug|NeonRun\s+Local\s+Test\s+Only', identities[0], re.I),
+        'Нет DN издателя либо обнаружена тестовая подпись')
+    run('zipalign', '-c', '4', path)
     with zipfile.ZipFile(path) as apk, zipfile.ZipFile(ROOT / 'dist/android/NeonRun-unsigned.apk') as built:
         unpackable(apk, 100_000_000)
         require({name for name in apk.namelist() if not name.startswith('META-INF/')} == set(built.namelist())
@@ -324,15 +337,116 @@ def publisher(path, pin):
 
 
 def matches(dest, pattern):
-    head, brace, tail = pattern.partition('{')
-    masks = [head + suffix for suffix in tail[:-1].split(',')] if brace else [head]
-    return sorted(p for mask in masks for p in dest.glob(mask) if p.is_file())
+    directory, _, mask = pattern.rpartition('/')
+    folder = dest / directory
+    if not folder.is_dir():
+        return []
+
+    def accept(path):
+        if path.name.startswith('.') or path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            return False
+        if mask == '*':
+            return True
+        if mask.endswith('.*'):
+            return path.stem == mask[:-2] and bool(path.suffix)
+        if mask.endswith('}'):
+            stem, suffixes = mask[:-1].split('.{')
+            return ((stem == '*' or stem == path.stem) and path.suffix[1:].lower() in suffixes.split(','))
+        if mask.startswith('*.'):
+            return path.suffix.lower() == mask[1:].lower()
+        return path.name == mask
+    return sorted(p for p in folder.iterdir() if accept(p))
+
+
+def media_table(dest):
+    """Реестр строится по реальным байтам. Факт загрузки в кабинет записывают отдельно."""
+    rows = [['path', 'language', 'device', 'pixels', 'bytes', 'seconds', 'audio', 'sha256',
+             'upload', 'reopened_at']]
+    probes = {}
+    for path in sorted(dest.rglob('*')):
+        name = path.relative_to(dest).as_posix()
+        ext = path.suffix.lower()
+        animation = name == 'vk/launch/animated.json'
+        if not path.is_file() or (ext not in {'.png', '.jpg', '.jpeg', '.webp', '.mp4'} and not animation):
+            continue
+        data = path.read_bytes()
+        digest = sha(data)
+        seconds, audio = '-', '-'
+        if animation:
+            anim = json.loads(data)
+            w, h = anim['w'], anim['h']
+            require(anim['fr'] > 0 and anim['op'] > anim['ip'], name)
+            seconds, audio = (anim['op'] - anim['ip']) / anim['fr'], 'no'
+        elif ext in {'.webp', '.mp4'}:
+            if digest not in probes:
+                probes[digest] = json.loads(run('ffprobe', '-v', 'error', '-show_streams',
+                                             '-of', 'json', path))['streams']
+            streams = probes[digest]
+            video = next(s for s in streams if s['codec_type'] == 'video')
+            w, h = video['width'], video['height']
+            if ext == '.mp4':
+                seconds = video['duration']
+                audio = 'yes' if any(s['codec_type'] == 'audio' for s in streams) else 'no'
+        else:
+            w, h = dimensions(data)
+        device = 'both'
+        if '/tablet/' in name:
+            device = 'tablet-preview'
+        elif '/desktop/' in name or 'hero-desktop' in name or (name.startswith('yandex/ru/') and w > h):
+            device = 'desktop'
+        elif '/mobile/' in name or '/phone/' in name or 'hero-mobile' in name or h > w:
+            device = 'mobile'
+        internal = name.startswith(('brand/', 'sources/', 'commerce/', 'rustore/tablet/'))
+        rows.append([name, 'ru', device, f'{w}x{h}', len(data), seconds, audio, digest,
+                     'internal' if internal else 'not uploaded', '-'])
+    return tsv(rows)
+
+
+def check_upgrade(pin, previous_pin, previous_code):
+    if previous_pin or previous_code is not None:
+        release = json.loads((ROOT / 'promo/rustore/listing.json').read_text('utf-8'))
+        require(previous_code is not None and 0 < previous_code < release['versionCode'],
+                'Для обновления нужен больший versionCode, чем у предыдущей установки')
+        require(re.fullmatch('[a-fA-F0-9]{64}', previous_pin) and pin.lower() == previous_pin.lower(),
+                'Нет подтверждения прежнего сертификата установки APK')
+
+
+def upload_paths(dest):
+    # Белый список для обмена с издателем. Ни API, ни доказательства, ни исходники
+    # не попадают в передачу; матч по расширению сам по себе ничего не разрешает.
+    yield from (name for name in BUILDS if not name.startswith('web/offline/'))
+    yield from (name for name in ART if not name.startswith('brand/'))
+    yield from (name for name in FILMS if not name.startswith('sources/'))
+    yield 'vk/launch/animated.json'
+    # Тексты для переноса издателем, не пакет для загрузки целиком.
+    yield from ('copy/ru/facts.md', 'yandex/ru/card.md', 'vk/card.md', 'ok/card.md',
+                'rustore/card.md', 'rustore/faq.md')
+    for folder in ('rustore/phone', 'yandex/ru/mobile', 'yandex/ru/desktop', 'vk/screenshots'):
+        for path in matches(dest, folder + '/*.{jpg,jpeg,png}'):
+            yield path.relative_to(dest).as_posix()
+
+
+def archive_subset(dest, output, entries):
+    names = sorted(entries)
+    tmp = output.with_suffix('.tmp')
+    require(not tmp.is_symlink() and not output.is_symlink(), 'Ссылка вместо архива')
+    with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
+        for name in names:
+            safe_name(name)
+            bundle.write(dest / name, name)
+    with zipfile.ZipFile(tmp) as bundle:
+        unpackable(bundle, 200_000_000)
+        require(bundle.namelist() == names, 'Состав передачи')
+        for name in names:
+            require(bundle.read(name) == (dest / name).read_bytes(), 'Archive mismatch: ' + name)
+    tmp.replace(output)
+    print(sha(output.read_bytes()), output.name, len(names), 'files')
 
 
 def audit(dest, draft=False, pin=''):
-    config = json.loads((dest / 'channels.json').read_text('utf-8'))
-    rows = list(rules(config))
+    require(not dest.is_symlink() and not (dest / 'channels.json').is_symlink(), 'Ссылка на комплект')
     files = {}
+    casefolded = set()
     for p in sorted(dest.rglob('*')):
         require(not p.is_symlink(), 'Ссылка вместо файла: ' + str(p))
         if not p.is_file():
@@ -341,8 +455,14 @@ def audit(dest, draft=False, pin=''):
         if name in ('report.tsv', 'files.sha256'):
             continue
         safe_name(name)
+        require(name.casefold() not in casefolded, 'Дубль имени: ' + name)
+        casefolded.add(name.casefold())
         require(p.stat().st_size, 'Пустой файл: ' + name)
+        if name.lower().endswith(('.zip', '.apk', '.aab')):
+            require(name in BUILDS or name.startswith('rustore/build/'), name)
         files[name] = sha(p.read_bytes())
+    config = json.loads((dest / 'channels.json').read_text('utf-8'))
+    rows = list(rules(config))
     for name in ('release.md', 'checklist.tsv'):
         require(name in files, name)
     checklist = list(csv.reader((dest / 'checklist.tsv').read_text('utf-8').splitlines(), delimiter='\t'))
@@ -388,17 +508,14 @@ def audit(dest, draft=False, pin=''):
     if 'yandex' in config['platforms']:
         assigned.add('yandex/ru/launch.md')
     require(not set(files) - assigned, 'Лишние файлы: ' + ', '.join(sorted(set(files) - assigned)))
-    put(dest, 'report.tsv', tsv(report))
-    put(dest, 'files.sha256', ''.join(f'{digest}  {name}\n' for name, digest in files.items()))
     require(not errors, 'Отсутствуют или повторяются: ' + ', '.join(errors))
     decoded = set()
     recordings = {}
     for name, digest in files.items():
         path = dest / name
-        if name.endswith(('.zip', '.apk', '.aab')):
-            require(name in BUILDS or name.startswith('rustore/build/'), name)
-        elif name.endswith(('.png', '.jpg', '.jpeg')):
-            expected = ART.get(name, GALLERIES.get(str(PurePosixPath(name).parent)))
+        if name.lower().endswith(('.png', '.jpg', '.jpeg')):
+            file = PurePosixPath(name)
+            expected = ART.get(str(file.with_suffix(file.suffix.lower())), GALLERIES.get(str(file.parent)))
             require(expected and dimensions(path.read_bytes()) == expected, 'Размер ' + name)
             cap = 5_000_000 if name.startswith('rustore/tablet/') else 3_000_000
             require(path.stat().st_size <= cap, name)
@@ -419,6 +536,12 @@ def audit(dest, draft=False, pin=''):
                 require(files.get(name) == sha(site.read(Path(name).name)), name)
     for sku in json.loads((ROOT / 'promo/sku/catalog.json').read_text('utf-8')):
         require('commerce/icons/' + sku['icon'] in files, sku['id'])
+    if MEDIA in files:
+        require((dest / MEDIA).read_text('utf-8') == media_table(dest), 'Устаревший реестр медиа')
+    elif set(PLATFORMS) == set(config['platforms']):
+        raise ValueError('Нет реестра медиа')
+    put(dest, 'report.tsv', tsv(report))
+    put(dest, 'files.sha256', ''.join(f'{digest}  {name}\n' for name, digest in files.items()))
     print(f'{len(rows)} rows; {len(files)} files; {len(decoded)} different MP4 decoded; '
           f'{sum(row[2] == "N/A" for row in report)} N/A; '
           f'{sum(row[2] == "BLOCKED" for row in report)} publisher block; no submission')
@@ -430,17 +553,8 @@ def pack():
         populate(dest)
         audit(dest, True)
         OUT.parent.mkdir(exist_ok=True)
-        tmp = OUT.with_suffix('.tmp')
-        with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
-            for file in sorted(dest.rglob('*')):
-                if file.is_file():
-                    bundle.write(file, file.relative_to(dest))
-        with zipfile.ZipFile(tmp) as bundle:
-            unpackable(bundle, 200_000_000)
-            for name in bundle.namelist():
-                require(bundle.read(name) == (dest / name).read_bytes(), 'Archive mismatch: ' + name)
-        tmp.replace(OUT)
-    print(sha(OUT.read_bytes()), OUT.name)
+        archive_subset(dest, OUT, (p.relative_to(dest).as_posix() for p in dest.rglob('*') if p.is_file()))
+        archive_subset(dest, UPLOAD, upload_paths(dest))
 
 
 def main():
@@ -456,7 +570,13 @@ def main():
     check.add_argument('folder', nargs='?', type=Path)
     check.add_argument('--draft', action='store_true')
     check.add_argument('--certificate', default='')
+    check.add_argument('--previous-certificate', default='')
+    check.add_argument('--previous-code', type=int)
     args = parser.parse_args()
+    if args.command == 'check':
+        if args.draft and (args.previous_code is not None or args.previous_certificate):
+            parser.error('Для проверки обновления нужен строгий режим с APK')
+        check_upgrade(args.certificate, args.previous_certificate, args.previous_code)
     if args.command == 'init':
         init(args.folder, {key: getattr(args, key).split(',') for key in ('platforms', 'devices', 'languages')})
     elif args.command == 'pack':

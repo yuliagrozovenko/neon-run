@@ -81,13 +81,12 @@ export function application(env, options = {}) {
               .includes('vk:' + (p.user_id || p.vk_user_id)),
             403
           )
-        if (
-          env.VK_DISABLE_NEW_ORDERS === 'yes' &&
-          route === '/api/vk/order' &&
-          p.notification_type?.startsWith('get_item')
-        )
-          return json({ error: { error_code: 20, error_msg: 'Sales paused', critical: true } })
-        if (route === '/api/vk/order') return json(legacy.callback(p))
+        // Уже выданная цена может быть повторно запрошена; после переключения
+        // оставляем только исходные заказы, ответы и права старой ВК.
+        if (route === '/api/vk/order')
+          return json(
+            legacy.callback(p, { allowNew: env.VK_DISABLE_NEW_ORDERS !== 'yes' && !env.VK_PRICES_VK })
+          )
         const value = legacy.entitlement(p)
         check(value, 403)
         return json(value)

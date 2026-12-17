@@ -14,7 +14,14 @@ const browser = await launchBrowser()
 const errors = []
 async function open(
   mode,
-  { viewport = { width: 1280, height: 720 }, seed = null, client = 'ok', clock = false, init = null } = {}
+  {
+    viewport = { width: 1280, height: 720 },
+    seed = null,
+    client = 'ok',
+    clock = false,
+    init = null,
+    account = null,
+  } = {}
 ) {
   const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: 'reduce' })
   page.setDefaultTimeout(16000)
@@ -26,6 +33,12 @@ async function open(
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(mode + ' ' + m.text().slice(0, 200))
   })
+  if (account) {
+    await page.addInitScript((snapshot) => {
+      localStorage.auth = 'true'
+      window.account = { neon_run_v1_cups: snapshot }
+    }, account)
+  }
   if (seed) {
     const key = seed.level > LEGACY_LEVELS ? 'neon_run_v1_cups:browser' : 'neon_run_v1:browser'
     await page.addInitScript(([key, s]) => localStorage.setItem(key, JSON.stringify(s)), [key, seed])
@@ -185,6 +198,29 @@ try {
       const calls = await p.evaluate(() => window.calls)
       assert.ok(calls.includes('ready'))
       assert.equal(calls.includes('payments'), mode !== 'yandex-ads')
+      if (mode === 'yandex-ads') {
+        // Свежий профиль Chromium получает только снимок из имитации облака.
+        // Не переносим localStorage с первого устройства.
+        const account = await p.evaluate(() => window.lastSave)
+        const mobile = await open(mode, { client, account, viewport: { width: 360, height: 640 } })
+        try {
+          for (let launch = 0; launch < 2; launch++) {
+            if (launch) await mobile.reload()
+            await mobile.waitForSelector('#go:enabled')
+            await mobile.click('#menu')
+            assert.match(await mobile.textContent('#who'), /Кира/)
+            await mobile.click(act('shop'))
+            await mobile.waitForFunction(() =>
+              document.querySelector('dialog p')?.textContent.startsWith('40 ')
+            )
+            assert.equal(await mobile.locator(act(4)).count(), 0)
+            assert.equal(await mobile.evaluate(() => window.calls.includes('payments')), false)
+          }
+          console.log('Yandex ads: fresh mobile profile, cloud restore and restart OK (mock)')
+        } finally {
+          await mobile.close()
+        }
+      }
     }
     await p.waitForFunction(() => document.querySelector('dialog p')?.textContent.startsWith('40 '))
     if (mode === 'yandex') {
