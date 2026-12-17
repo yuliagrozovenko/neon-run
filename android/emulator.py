@@ -10,6 +10,7 @@ OUT = Path('dist/android')
 SCREEN = Path('dist/android-screens')
 PACKAGE = 'ru.yuliagrozovenko.neonrun'
 SERIAL = 'emulator-5570'
+HOME = {'com.google.android.apps.nexuslauncher', 'com.android.launcher3'}
 
 
 def hosted_avd():
@@ -44,7 +45,29 @@ def owned():
         raise RuntimeError('Ожидался эмулятор')
 
 
-def boot():
+def boot_id():
+    value = shell('cat', '/proc/sys/kernel/random/boot_id')
+    if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', value):
+        raise RuntimeError('Не удалось определить идентификатор загрузки Android')
+    return value
+
+
+def offline():
+    if shell('settings', 'get', 'global', 'airplane_mode_on') != '1':
+        raise RuntimeError('Не включился режим полёта')
+    # В авиарежиме Android может запомнить, что Wi-Fi оставили включённым.
+    # Ждём фактического исчезновения сети по умолчанию, не публикуя список сетей.
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        status = shell('dumpsys', 'connectivity')
+        if any(line.strip() == 'Active default network: none' for line in status.splitlines()):
+            print('Offline: airplane mode, no default network', flush=True)
+            return
+        time.sleep(0.5)
+    raise RuntimeError('Android сохранил сеть по умолчанию в режиме полёта')
+
+
+def boot(previous=None):
     hosted_avd()
     adb('wait-for-device', timeout=180)
     for _ in range(120):
@@ -54,10 +77,18 @@ def boot():
     else:
         raise TimeoutError('Android не запустился')
     owned()
-    shell('input', 'keyevent', '82')
+    current = boot_id()
+    if current == previous:
+        raise RuntimeError('Android остался на прежней загрузке')
+    print('Boot ID:', current, flush=True)
+    # Отдельный AVD без пароля. Снять только экран блокировки, не системные
+    # диалоги: ANR должен остаться видимым и завершить проверку ошибкой.
+    shell('wm', 'dismiss-keyguard')
     shell('cmd', 'connectivity', 'airplane-mode', 'enable')
-    if shell('settings', 'get', 'global', 'airplane_mode_on') != '1':
-        raise RuntimeError('Не включился режим полёта')
+    shell('cmd', 'wifi', 'set-wifi-enabled', 'disabled')
+    offline()
+    foreground(HOME, 'system-after-reboot' if previous else 'system-cold-boot', package_manager=True)
+    return current
 
 
 def start(variant):
@@ -67,6 +98,7 @@ def start(variant):
     package = PACKAGE + '.' + variant
     adb('install', '-r', str(OUT / ('NeonRun-' + variant + '.apk')))
     print('Launch', package, shell('am', 'start', '-W', '-n', package + '/' + PACKAGE + '.MainActivity'), flush=True)
+    foreground({package}, 'start-' + variant, package)
     return package
 
 
@@ -86,18 +118,71 @@ def dump():
         return b''
 
 
+def window_lines():
+    return [line.strip() for line in shell('dumpsys', 'window').splitlines()
+            if 'mCurrentFocus=' in line or 'mFocusedApp=' in line]
+
+
+def window_owner(lines):
+    current = next((line for line in lines if line.startswith('mCurrentFocus=')), '')
+    anr = re.search(r'Application Not Responding: ([\w.]+)', current)
+    owner = re.search(r'\bu\d+\s+([\w.]+)/', current)
+    return (owner.group(1) if owner else None), (anr.group(1) if anr else None)
+
+
+def resumed():
+    raw = shell('dumpsys', 'activity', 'activities')
+    # Не подменяем текущий фокус mFocusedApp: Android сохраняет там имя
+    # игры под системным диалогом. Переход окон должен успеть согласоваться.
+    match = re.search(r'(?m)^\s*topResumedActivity\s*[:=].*?\bu\d+\s+([\w.]+)/', raw)
+    return match.group(1) if match else None
+
+
+def current_focus(stage, package=None):
+    owner, anr = window_owner(window_lines())
+    if anr:
+        diagnose(package, stage)
+        raise RuntimeError('ANR Android (' + anr + '), этап: ' + stage)
+    return owner
+
+
+def package_ready():
+    try:
+        return shell('pm', 'path', 'android').startswith('package:')
+    except subprocess.CalledProcessError:
+        return False
+
+
+def foreground(expected, stage, package=None, package_manager=False):
+    last = None
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        owner = current_focus(stage, package)
+        if owner in expected and resumed() == owner and (not package_manager or package_ready()):
+            if owner == last:
+                print(stage, 'foreground:', owner, flush=True)
+                return
+            last = owner
+        else:
+            last = None
+        time.sleep(0.5)
+    diagnose(package, stage)
+    raise RuntimeError('Нет устойчивого фокуса Android: ' + stage)
+
+
 def diagnose(package, name):
     # Только наш одноразовый AVD, даже если игра не загрузилась.
     owned()
     capture(name)
-    focus = [line.strip() for line in shell('dumpsys', 'window').splitlines()
-             if 'mCurrentFocus=' in line or 'mFocusedApp=' in line]
+    focus = window_lines()
     print('Window:', focus, 'expected:', package, flush=True)
     (SCREEN / (name + '-window.txt')).write_text('\n'.join(focus), encoding='utf-8')
     xml = dump()
     if xml:
         (SCREEN / (name + '.xml')).write_bytes(xml)
-    # Не выгружаем общий буфер устройства: только ошибки процесса игры.
+    # При системном сбое во время старта игры ещё нет; общий буфер не читаем.
+    if package is None:
+        return
     try:
         pid = shell('pidof', '-s', package)
     except subprocess.CalledProcessError:
@@ -116,32 +201,50 @@ def diagnose(package, name):
         print('App diagnostics:', lines, flush=True)
 
 
+def control(output, package, text):
+    start = output.find(b'<hierarchy')
+    end = output.find(b'</hierarchy>')
+    if start < 0 or end < 0:
+        return None
+    try:
+        tree = ET.fromstring(output[start:end + len(b'</hierarchy>')])
+    except ET.ParseError:
+        return None
+    for node in tree.iter('node'):
+        if node.get('package') != package or node.get('enabled') != 'true':
+            continue
+        label = (node.get('text', '') + ' ' + node.get('content-desc', '')).strip().casefold()
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        if label.startswith(text.casefold()) and bounds:
+            a, b, c, d = map(int, bounds.groups())
+            if c > a and d > b:
+                return a, b, c, d
+    return None
+
+
 def visible(package, text, tap=False):
     for _ in range(8):
         time.sleep(0.5)
-        output = dump()
-        start = output.find(b'<hierarchy')
-        end = output.find(b'</hierarchy>')
-        if start < 0 or end < 0:
+        stage = 'wrong-focus'
+        if current_focus(stage, package) != package:
             continue
-        tree = ET.fromstring(output[start:end + len(b'</hierarchy>')])
-        for node in tree.iter('node'):
-            if node.get('package') != package:
-                continue
-            label = (node.get('text', '') + ' ' + node.get('content-desc', '')).strip().casefold()
-            if label.startswith(text.casefold()):
-                if tap:
-                    a, b, c, d = map(int, re.findall(r'\d+', node.get('bounds')))
-                    shell('input', 'tap', str((a+c)//2), str((b+d)//2))
-                print('OK', text, flush=True)
-                return
+        bounds = control(dump(), package, text)
+        if not bounds:
+            continue
+        if resumed() != package or current_focus(stage, package) != package:
+            continue
+        if tap:
+            a, b, c, d = bounds
+            shell('input', 'tap', str((a+c)//2), str((b+d)//2))
+        print('OK', text, flush=True)
+        return
     diagnose(package, 'failed')
     raise AssertionError('Нет элемента: ' + text)
 
 
 def main():
-    boot()
     SCREEN.mkdir(exist_ok=True)
+    initial = boot()
     qa = start('qa')
     time.sleep(2)
     diagnose(qa, '00-launch')
@@ -162,9 +265,10 @@ def main():
     owned()
     shell('am', 'force-stop', qa)
     adb('reboot')
-    time.sleep(6)
-    boot()
+    adb('wait-for-disconnect', timeout=30)
+    boot(previous=initial)
     qa = start('qa')
+    offline()
     visible(qa, 'Продолжить')
     capture('03-checkpoint')
     visible(qa, 'Продолжить', tap=True)

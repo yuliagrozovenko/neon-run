@@ -44,7 +44,7 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           test -x "$tools/sdkmanager"
           test -x "$tools/avdmanager"
-          "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' emulator 'system-images;android-35;google_apis;x86_64'
+          "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' emulator 'system-images;android-35;default;x86_64'
       - name: Build, verify and package offline and demo clients
         run: |
           npm run test:android
@@ -64,13 +64,18 @@ jobs:
           test -e /dev/kvm
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n "$NEON_AVD" -k 'system-images;android-35;google_apis;x86_64' -d pixel_6
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n "$NEON_AVD" -k 'system-images;android-35;default;x86_64' -d pixel_2
           adb start-server
           if adb -s "$ANDROID_SERIAL" get-state >/dev/null 2>&1; then
             echo "Reserved emulator serial already occupied" >&2
             exit 1
           fi
-          "$ANDROID_HOME/emulator/emulator" -avd "$NEON_AVD" -port 5570 -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader > "$ANDROID_AVD_HOME/emulator.log" 2>&1 &
+          # AOSP API 35 без компонентов Google: они не нужны офлайн-игре.
+          # Критерии перезагрузки, отсутствия сети и восстановления не меняются.
+          mkdir -p dist/android-screens
+          "$ANDROID_HOME/emulator/emulator" -avd "$NEON_AVD" -port 5570 \
+            -no-window -no-snapshot -no-boot-anim -no-audio -camera-back none -camera-front none \
+            -gpu swiftshader -feature -Vulkan > dist/android-screens/emulator.log 2>&1 &
           emulator_pid=$!
           cleanup() {
             if jobs -pr | grep -Fxq "$emulator_pid"; then

@@ -32,6 +32,8 @@ export async function session(options) {
     started = false,
     active = false,
     resultSound = false
+  // Паузы SDK, рекламы и скрытой вкладки независимы: возврат из рекламы
+  // не должен оживить физику и звук в по-прежнему скрытой игре.
   const holds = new Set()
   const api = {
     get data() {

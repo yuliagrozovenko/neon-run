@@ -20,6 +20,8 @@ export function cupSave(s) {
   return s?.cups === true || s?.level > LEGACY_LEVELS || s?.stars?.length > LEGACY_LEVELS
 }
 
+// Сравниваем звёзды и лицензии, а не только метку времени:
+// более свежая запись с другого устройства иногда содержит более ранний прогресс.
 export function retainsProgress(candidate, previous) {
   if (!previous) return true
   if (!candidate || (cupSave(previous) && !cupSave(candidate))) return false

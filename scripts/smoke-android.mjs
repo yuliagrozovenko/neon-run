@@ -99,6 +99,11 @@ try {
   await ready()
   assert.equal(await text('#meters'), at)
   assert.match(await text('#go'), /Продолжить/)
+  // На снимке кнопка могла быть видна, пока предок inert исключал её из дерева
+  // доступности. Проверяем семантическую кнопку именно после нового документа.
+  const resume = page.getByRole('button', { name: /Продолжить/ })
+  await resume.waitFor()
+  assert.equal(await resume.getAttribute('id'), 'go')
   for (const [width, height] of [
     [320, 568],
     [360, 740],

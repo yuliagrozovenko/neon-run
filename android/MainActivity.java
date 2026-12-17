@@ -109,6 +109,8 @@ public final class MainActivity extends Activity {
             finish();
             return;
         }
+        // Ответ приходит асинхронно: устаревший WebView после пересоздания
+        // не должен закрыть текущий экран игры.
         view.evaluateJavascript("!!(window.neonAndroid && window.neonAndroid.back())", consumed -> {
             if (game == view && !"true".equals(consumed)) finish();
         });
