@@ -342,3 +342,57 @@ test('public information: direct links, HEAD without session, no HTML injection 
     }
   }
 })
+
+test('Legacy VK: a new quote is refused when the new catalogue is active; old confirmation still settles', async (t) => {
+  const local = {
+    ...settings,
+    VK_DATABASE: ':memory:',
+    VK_LEGACY: '1',
+    VK_APP_ID: '123',
+    VK_SECRET: 'local-fixture-legacy',
+    VK_PRICE: '15',
+    VK_MODE: 'test',
+    VK_TESTERS: 'vk:42',
+    VK_PRICES_OK: JSON.stringify({ [PRODUCT]: 7 }),
+    OK_APP_ID: '234',
+    OK_APP_SECRET: 'local-fixture-ok',
+    OK_APP_KEY: 'demo-key1',
+  }
+  const app = application(local)
+  app.listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  t.after(() => app.close())
+  async function notify(fields) {
+    const data = { app_id: '123', user_id: '42', receiver_id: '42', order_id: '101', ...fields }
+    const canonical = Object.keys(data)
+      .sort()
+      .map((k) => k + '=' + data[k])
+      .join('')
+    data.sig = createHash('md5')
+      .update(canonical + local.VK_SECRET)
+      .digest('hex')
+    const response = await fetch('http://127.0.0.1:' + app.address().port + '/api/vk/order', {
+      method: 'POST',
+      body: new URLSearchParams(data),
+    })
+    return response.json()
+  }
+  assert.equal((await notify({ notification_type: 'get_item_test', item: PRODUCT })).response.price, 15)
+  local.VK_PRICES_VK = JSON.stringify({ [PRODUCT]: 1 })
+  assert.equal((await notify({ notification_type: 'get_item_test', item: PRODUCT })).response.price, 15)
+  local.VK_DISABLE_NEW_ORDERS = 'yes'
+  assert.equal((await notify({ notification_type: 'get_item_test', item: PRODUCT })).response.price, 15)
+  assert.equal(
+    (await notify({ notification_type: 'get_item_test', item: PRODUCT, order_id: '102' })).error.error_code,
+    20
+  )
+  const paid = {
+    notification_type: 'order_status_change_test',
+    item_id: PRODUCT,
+    item_price: '15',
+    status: 'chargeable',
+  }
+  const first = (await notify(paid)).response
+  assert.equal(first.order_id, 101)
+  assert.deepEqual((await notify(paid)).response, first)
+})

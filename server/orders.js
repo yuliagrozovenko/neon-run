@@ -31,6 +31,9 @@ export function createOrders({ appId, secret, price, path, mode = 'test', now = 
   )
   const has = (uid) => !!owned.get(appId, mode, uid)
 
+  const pending = db.prepare("SELECT 1 FROM orders WHERE app=? AND env=? AND receiver=? AND status='new'")
+  const awaiting = (uid) => !!pending.get(appId, mode, uid)
+
   function entitlement(data) {
     const { vk_user_id: uid, vk_app_id: app, vk_ts: ts, sign } = data
     const params = Object.keys(data)
@@ -51,7 +54,7 @@ export function createOrders({ appId, secret, price, path, mode = 'test', now = 
       return null
     return { owned: has(uid), price }
   }
-  function callback(data) {
+  function callback(data, { allowNew = true } = {}) {
     const {
       sig,
       app_id,
@@ -84,11 +87,13 @@ export function createOrders({ appId, secret, price, path, mode = 'test', now = 
     const key = [appId, mode, order_id]
     if (notification_type === 'get_item' + suffix) {
       if (item !== product || has(user_id)) return error(20, 'Item unavailable')
-      db.prepare(
-        "INSERT OR IGNORE INTO orders(app,env,external_id,receiver,price,status) VALUES(?,?,?,?,?,'new')"
-      ).run(...key, user_id, price)
+      if (!allowNew && !select.get(...key)) return error(20, 'Sales paused')
+      if (allowNew)
+        db.prepare(
+          "INSERT OR IGNORE INTO orders(app,env,external_id,receiver,price,status) SELECT ?,?,?,?,?,'new' WHERE NOT EXISTS (SELECT 1 FROM orders WHERE app=? AND env=? AND receiver=? AND status IN ('new','chargeable'))"
+        ).run(...key, user_id, price, appId, mode, user_id)
       const row = select.get(...key)
-      if (row.receiver !== user_id || row.status !== 'new') return error(100, 'Invalid order')
+      if (!row || row.receiver !== user_id || row.status !== 'new') return error(100, 'Invalid order')
       return {
         response: {
           item_id: product,
@@ -114,5 +119,5 @@ export function createOrders({ appId, secret, price, path, mode = 'test', now = 
     db.prepare("UPDATE orders SET status=? WHERE id=? AND status!='refunded'").run(status, row.id)
     return { response: { order_id: Number(order_id), app_order_id: row.id } }
   }
-  return { callback, entitlement, has, close: () => db.close() }
+  return { callback, entitlement, has, awaiting, close: () => db.close() }
 }

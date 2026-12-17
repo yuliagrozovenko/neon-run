@@ -1,4 +1,4 @@
-import { BALANCE, PRODUCT, ids } from './product.js'
+import { BALANCE, PRODUCT, catalog, ids } from './product.js'
 import { applyStore, lockMarket } from './market.js'
 
 export async function request(route, data = {}, token, stamp) {
@@ -85,6 +85,19 @@ export async function host(p, bridge, params, readSave) {
     p.test = s.test
     p.pending = s.pending
     if (web) p.purchases = null
+    else {
+      const queued = ids.filter((id) => !catalog[id].amount && s.awaiting?.includes(id))
+      p.awaitingPermanent = queued.length > 0
+      p.profilePanel = () =>
+        queued
+          .map(
+            (id) =>
+              '<small role="status">«' +
+              catalog[id].name +
+              '»: ждём подтверждения площадки. Не оплачивайте повторно. Нажмите «Восстановить покупки»; если статус не меняется, обратитесь в поддержку площадки и укажите товар и время покупки.</small>'
+          )
+          .join('')
+    }
     const unit = web ? '₽' : s.network === 'ok' ? 'ОК' : null
     const offers = ids
       .filter((id) => canOrder && s.prices[id])
@@ -100,7 +113,7 @@ export async function host(p, bridge, params, readSave) {
   update(state)
   p.restore = async () => {
     update(await api('state'))
-    return !p.pending
+    return !p.pending && !p.awaitingPermanent
   }
   p.buy = async (id = PRODUCT, details = {}) => {
     const offer = p.offers[id]

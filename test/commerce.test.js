@@ -4,6 +4,7 @@ import { createHash, createHmac } from 'node:crypto'
 import { once } from 'node:events'
 import { application } from '../server/http.js'
 import { createService } from '../server/service.js'
+import { createOrders } from '../server/orders.js'
 import { digest } from '../server/service.js'
 import { site } from '../server/web.js'
 import { connectYandexStore } from '../src/market.js'
@@ -753,4 +754,134 @@ test('OK: a signed late payment can settle before the first login on the updated
   assert.equal(after.okCallback(okNotice(item)), true)
   assert.equal(after.okCallback(okNotice(item)), true)
   assert.equal(after.api('session', { launch: launch('ok') }).state.reserve, 100)
+})
+
+test('VK and OK: an unanswered permanent quote blocks a second purchase, not a late confirmation', (t) => {
+  const local = { ...env }
+  const { s, vk, ok, tick, enter } = setup(t, local)
+  const buy = (user, price, sku = PRODUCT) => s.api('checkout', { sku, price }, user.token).item
+  const a = buy(vk, 1)
+  const b = buy(ok, 7)
+  assert.equal(buy(enter(), 1), a)
+  assert.equal(buy(enter('ok'), 7), b)
+  assert.notEqual(a, b)
+  assert.equal(s.vkCallback(vkNotice(a)).response.price, 1)
+  assert.equal(s.vkCallback(okQuote(b)).response.price, 7)
+  assert.throws(() => s.vkCallback(vkNotice(a, { order_id: '102' })))
+  tick(900001)
+  for (const [user, price] of [
+    [vk, 1],
+    [ok, 7],
+  ]) {
+    const state = s.api('state', {}, user.token)
+    assert.equal(state.prices[PRODUCT], undefined)
+    assert.deepEqual(state.awaiting, [PRODUCT])
+    assert.equal(state.reserve, 0)
+    assert.deepEqual(state.owned, [])
+    assert.equal(state.prices[EFFECT], price * 2)
+    assert.throws(() => buy(user, price), { status: 409 })
+  }
+  const unquoted = buy(vk, 2, EFFECT)
+  local.VK_DISABLE_NEW_ORDERS = 'yes'
+  assert.throws(() => s.vkCallback(vkNotice(unquoted, { order_id: '103' })))
+  for (let i = 0; i < 2; i++) {
+    s.vkCallback(
+      vkNotice(a, {
+        notification_type: 'order_status_change_test',
+        item_id: PRODUCT,
+        item_price: '1',
+        status: 'chargeable',
+      })
+    )
+    assert.deepEqual(s.api('state', {}, ok.token).owned, i ? [PRODUCT] : [])
+    assert.equal(s.okCallback(okNotice(b, { amount: '7' })), true)
+  }
+  for (const user of [vk, ok]) {
+    const restored = s.api('state', {}, user.token)
+    assert.deepEqual(restored.owned, [PRODUCT])
+    assert.deepEqual(restored.awaiting, [])
+    assert.equal(restored.reserve, 0)
+  }
+})
+
+test('ОК: цена, отдельное подтверждение и повторный вход для каждого товара; ВК не затронут', (t) => {
+  const { s, ok, enter } = setup(t)
+  let reserve = 0
+  for (const [index, sku] of ids.entries()) {
+    const price = (index + 1) * 7
+    const { item } = s.api('checkout', { sku, price }, ok.token)
+    const previous = enter('ok').state
+    assert.equal(s.vkCallback(okQuote(item)).response.price, price)
+    const quoted = enter('ok').state
+    assert.equal(quoted.reserve, previous.reserve)
+    assert.deepEqual(quoted.owned, previous.owned)
+    const paid = okNotice(item, { amount: String(price), transaction_id: String(100 + index) })
+    assert.equal(s.okCallback(paid), true)
+    assert.equal(s.okCallback(paid), true)
+    const next = enter('ok').state
+    if (index < 2) assert.ok(next.owned.includes(sku))
+    else reserve += index === 2 ? 100 : 500
+    assert.equal(next.reserve, reserve)
+    assert.equal(enter().state.reserve, 0)
+    assert.deepEqual(enter().state.owned, [])
+  }
+})
+
+test('legacy VK quote survives migration, blocks only Chrome, and late settlement restores the original right', (t) => {
+  const ledger = createOrders({
+    appId: env.VK_APP_ID,
+    secret: env.VK_SECRET,
+    price: 15,
+    mode: 'test',
+    path: ':memory:',
+  })
+  const s = createService(env, { clock: () => now, legacy: ledger })
+  t.after(() => {
+    s.close()
+    ledger.close()
+  })
+  const vk = s.api('session', { launch: launch() }),
+    ok = s.api('session', { launch: launch('ok') })
+  const state = (session) => s.api('state', {}, session.token)
+  const checkout = (sku) => s.api('checkout', { sku, price: vk.state.prices[sku] }, vk.token)
+  const staged = checkout(PRODUCT)
+  const quote = vkNotice(PRODUCT, { order_id: '300' })
+  assert.equal(ledger.callback(quote).response.price, 15)
+  assert.equal(ledger.callback(quote).response.price, 15)
+  assert.ok(ledger.callback(vkNotice(PRODUCT, { order_id: '301' })).error)
+  assert.deepEqual(state(vk).awaiting, [PRODUCT])
+  assert.equal(state(vk).prices[PRODUCT], undefined)
+  assert.equal(state(vk).prices[EFFECT], vk.state.prices[EFFECT])
+  assert.deepEqual(state(ok).prices, ok.state.prices)
+  assert.deepEqual(state(ok).awaiting, [])
+  assert.throws(() => checkout(PRODUCT), { status: 409 })
+  assert.throws(() => s.vkCallback(vkNotice(staged.item)))
+  const credits = checkout('neon_run_100')
+  assert.equal(s.vkCallback(vkNotice(credits.item, { order_id: '302' })).response.price, 3)
+  s.vkCallback(
+    vkNotice(credits.item, {
+      order_id: '302',
+      notification_type: 'order_status_change_test',
+      item_id: 'neon_run_100',
+      item_price: '3',
+      status: 'chargeable',
+    })
+  )
+  const paid = vkNotice(PRODUCT, {
+    order_id: '300',
+    notification_type: 'order_status_change_test',
+    item_id: PRODUCT,
+    item_price: '15',
+    status: 'chargeable',
+  })
+  const result = ledger.callback(paid).response
+  assert.equal(result.order_id, 300)
+  assert.deepEqual(ledger.callback(paid).response, result)
+  assert.deepEqual(state(vk).awaiting, [])
+  assert.deepEqual(state(vk).owned, [PRODUCT])
+  assert.equal(state(vk).reserve, 100)
+  assert.equal(state(ok).reserve, 0)
+  assert.deepEqual(state(ok).owned, [])
+  assert.throws(() => checkout(PRODUCT), { status: 409 })
+  assert.throws(() => s.vkCallback(vkNotice(staged.item)))
 })

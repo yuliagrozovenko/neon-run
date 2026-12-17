@@ -294,6 +294,47 @@ try {
         await p.emulateMedia({ reducedMotion: 'reduce' })
         await p.waitForFunction((sky) => Math.abs(window.skyStrip() - sky) < 0.5, withEffect)
       }
+      // Отдельное незавершённое оформление: новый сеанс видит точное название, но не теряет уже полученные права.
+      const user = service.api('session', { launch: launch(net) })
+      const price = user.state.prices[ids[0]]
+      const pendingItem = service.api('checkout', { sku: ids[0], price }, user.token).item
+      service.vkCallback(
+        sign({
+          item: pendingItem,
+          app_id: net === 'ok' ? '234' : '123',
+          site: net,
+          user_id: net === 'ok' ? '91' : '42',
+          receiver_id: net === 'ok' ? '91' : '42',
+          notification_type: 'get_item_test',
+          order_id: String(++counter),
+        })
+      )
+      await p.reload()
+      await shop()
+      await p.getByText('«Хром»: ждём подтверждения площадки.', { exact: false }).waitFor()
+      await p.getByText('Выключить эффект', { exact: true }).waitFor()
+      assert.equal(await p.locator('[data-cost="prism_paint"]').count(), 0)
+      await click('restore')
+      await p.getByText('Проверка не завершена. Попробуйте позже.', { exact: true }).waitFor()
+      if (net === 'ok') {
+        service.okCallback(
+          sign(
+            {
+              method: 'callbacks.payment',
+              uid: '91',
+              transaction_time: '2026-12-01 10:00:00',
+              transaction_id: String(counter),
+              amount: String(price),
+              product_code: pendingItem,
+              application_key: config.OK_APP_KEY,
+            },
+            config.OK_APP_SECRET
+          )
+        )
+        await click('restore')
+        await p.getByText('Покупки проверены', { exact: true }).waitFor()
+        assert.equal(await p.getByText('«Хром»: ждём подтверждения площадки.', { exact: false }).count(), 0)
+      }
       await click('back')
       if (GAME !== 'kotogarden') await click('play')
       if (net === 'ok') {

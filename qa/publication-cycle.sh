@@ -20,6 +20,7 @@ npm run android:apk
 sha256sum dist/rustore{,-demo}/index.html
 npm run publication:pack
 npm run check:publication
+python3 qa/check-transfer.py
 git diff --check
 test "$(git rev-parse HEAD)" = "$sha"
 test -z "$(git status --porcelain)"
