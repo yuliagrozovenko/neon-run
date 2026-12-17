@@ -64,14 +64,14 @@ jobs:
           test -e /dev/kvm
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n "$NEON_AVD" -k 'system-images;android-35;google_apis;x86_64' -d pixel_6
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n "$NEON_AVD" -k 'system-images;android-35;google_apis;x86_64' -d pixel_2
           adb start-server
           if adb -s "$ANDROID_SERIAL" get-state >/dev/null 2>&1; then
             echo "Reserved emulator serial already occupied" >&2
             exit 1
           fi
-          # Та же модель экрана и системный образ; отключаем неиспользуемые
-          # камеры и Vulkan программного GPU, как в Android QA Котосада.
+          # После повторного ANR при перезагрузке используем профиль Pixel 2,
+          # на котором этот же системный образ прошёл перезагрузку в CI Котосада.
           mkdir -p dist/android-screens
           "$ANDROID_HOME/emulator/emulator" -avd "$NEON_AVD" -port 5570 \
             -no-window -no-snapshot -no-boot-anim -no-audio -camera-back none -camera-front none \
