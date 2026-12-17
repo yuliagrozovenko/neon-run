@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 
 const files = []
+// SHA относится к выдаваемому файлу целиком, не к исходной папке Vite.
+// Так проверка обнаруживает и ошибку упаковки после успешной сборки.
 async function record(name, bytes) {
   files.push(createHash('sha256').update(bytes).digest('hex') + '  ' + name)
   await writeFile('release/' + name, bytes)

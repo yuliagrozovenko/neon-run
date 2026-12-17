@@ -25,6 +25,8 @@ export function lapRecorder(track) {
   return {
     capture({ d, x, result }) {
       if (complete || ++ticks > MAX_TICKS) return
+      // Граница сектора обычно между двумя тиками. Интерполируем по дистанции,
+      // иначе округление даёт искусственное отставание относительно призрака.
       for (let i = splits.length + 1; i < 4; i++) {
         const checkpoint = (track.length * i) / 4
         if (d < checkpoint) break

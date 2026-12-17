@@ -303,6 +303,8 @@ function frame(now) {
       brake: keys.has('KeyS') || keys.has('ArrowDown'),
     }
     if (android && ids.includes('brake')) inputs.brake = true
+    // Экран может работать на 60, 90 или 120 Гц. Журнал ввода и призрак пишутся
+    // по шагам симуляции, поэтому остаток времени переносим, а не округляем по кадру.
     dtBank += dt
     while (dtBank >= 1 / 90) {
       const capture = recorder && !state.result

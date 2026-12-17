@@ -2,7 +2,7 @@
 
 **500 трасс · 27 глав · 6 новых районов** · Версия 1.4.0
 
-[Скачать HTML](https://raw.githubusercontent.com/yuliagrozovenko/neon-run/main/release/NeonRun.html) · [Сборки](release/) · [Карточки](docs/PUBLISHING.md) · [Сборка комплекта](docs/publishing/README.md) · [Разработка](#разработка) · [Кампания и сохранения](docs/CAMPAIGN.md) · [Звук и замеры](docs/AUDIO.md) · [Архив аудита](docs/AUDIT.md)
+[Скачать HTML](https://raw.githubusercontent.com/yuliagrozovenko/neon-run/main/release/NeonRun.html) · [Сборки](release/) · [Карточки](docs/PUBLISHING.md) · [Сборка комплекта](docs/publishing/README.md) · [Разработка](#разработка) · [Карта кода](docs/CODEMAP.md) · [Кампания и сохранения](docs/CAMPAIGN.md) · [Звук и замеры](docs/AUDIO.md) · [Архив аудита](docs/AUDIT.md)
 
 Аркадная гонка на время с перспективной проекцией на Canvas 2D. Пройдите ночную трассу, пока не закончились время и запас прочности.
 

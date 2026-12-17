@@ -157,6 +157,8 @@ export async function host(p, bridge, params, readSave) {
   let prior
   p.withdraw = async (profile) => {
     if (p.reserve < 100) return false
+    // После потери ответа повторяем ту же операцию и её снимок, а не только SKU:
+    // сервер мог уже перевести резерв, хотя клиент ответа не получил.
     const body = prior ?? { request: crypto.randomUUID(), revision, profile: structuredClone(profile) }
     try {
       const r = await api('withdraw', body)
