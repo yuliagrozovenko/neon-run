@@ -70,7 +70,12 @@ jobs:
             echo "Reserved emulator serial already occupied" >&2
             exit 1
           fi
-          "$ANDROID_HOME/emulator/emulator" -avd "$NEON_AVD" -port 5570 -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader > "$ANDROID_AVD_HOME/emulator.log" 2>&1 &
+          # Та же модель экрана и системный образ; отключаем неиспользуемые
+          # камеры и Vulkan программного GPU, как в Android QA Котосада.
+          mkdir -p dist/android-screens
+          "$ANDROID_HOME/emulator/emulator" -avd "$NEON_AVD" -port 5570 \
+            -no-window -no-snapshot -no-boot-anim -no-audio -camera-back none -camera-front none \
+            -gpu swiftshader -feature -Vulkan > dist/android-screens/emulator.log 2>&1 &
           emulator_pid=$!
           cleanup() {
             if jobs -pr | grep -Fxq "$emulator_pid"; then

@@ -7,6 +7,13 @@ from unittest.mock import patch
 import emulator
 
 
+BOOT_ID = b'12345678-1000-4000-abcd-000000000001'
+NEW_BOOT_ID = b'12345678-1000-4000-abcd-000000000002'
+FOCUS = b'mCurrentFocus=Window{abcdef0 u0 qa/.MainActivity}'
+RESUMED = b'topResumedActivity=ActivityRecord{abcdef0 u0 qa/.MainActivity t9}'
+GAME_NODE = b'<hierarchy><node package="qa" text="Tap" enabled="true" bounds="[40,40][80,80]"/></hierarchy>'
+
+
 class GuardTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -42,17 +49,84 @@ class GuardTest(unittest.TestCase):
                 self.assertIn(command[3:5], [['wait-for-device'], ['shell', 'getprop'], ['emu', 'avd']])
 
     def test_airplane_mode_mandatory(self):
-        self.adb.side_effect = [b'', b'1', self.name.encode()+b'\nOK', b'1', b'', b'', b'0']
+        self.adb.side_effect = [b'', b'1', self.name.encode()+b'\nOK', b'1', BOOT_ID, b'', b'', b'0']
         with self.assertRaisesRegex(RuntimeError, 'режим полёта'):
             emulator.boot()
 
-    def test_only_exact_package_can_receive_tap(self):
-        self.adb.side_effect = [b'dumped to: file',
-            b'<hierarchy><node package="other" text="Tap" bounds="[1,1][3,3]"/>'
-            b'<node package="qa" text="Tap" bounds="[40,40][80,80]"/></hierarchy>', b'']
+    def test_reboot_rejects_reconnected_previous_boot_before_any_changes(self):
+        prefix = [b'', b'1', self.name.encode()+b'\nOK', b'1']
+        self.adb.side_effect = prefix + [BOOT_ID]
+        with self.assertRaisesRegex(RuntimeError, 'прежней загрузке'):
+            emulator.boot(previous=BOOT_ID.decode())
+        self.assertEqual(self.adb.call_args.args[0][-2:], ['cat', '/proc/sys/kernel/random/boot_id'])
+
+    def test_reboot_accepts_new_id_with_stable_launcher_and_package_manager(self):
+        home = 'com.google.android.apps.nexuslauncher'
+        win = f'mCurrentFocus=Window{{abc u0 {home}/.NexusLauncherActivity}}'.encode()
+        top = f'topResumedActivity=ActivityRecord{{abc u0 {home}/.NexusLauncherActivity t1}}'.encode()
+        prefix = [b'', b'1', self.name.encode()+b'\nOK', b'1', NEW_BOOT_ID, b'', b'', b'1']
+        queue = [win, top, b"Can't find service: package"] + [win, top, b'package:/system/framework/framework-res.apk']*2
+        self.adb.side_effect = prefix + queue
+        with patch.object(emulator.time, 'sleep'):
+            self.assertEqual(emulator.boot(previous=BOOT_ID.decode()), NEW_BOOT_ID.decode())
+        self.assertEqual(self.adb.call_count, len(prefix) + len(queue))
+
+    def test_only_exact_package_and_current_focus_can_receive_tap(self):
+        self.adb.side_effect = [FOCUS, b'dumped to: file',
+            GAME_NODE.replace(b'<hierarchy>', b'<hierarchy><node package="other" text="Tap" enabled="true" bounds="[1,1][3,3]"/>'),
+            RESUMED, FOCUS, b'']
         with patch.object(emulator.time, 'sleep'):
             emulator.visible('qa', 'Tap', True)
         self.assertEqual(self.adb.call_args.args[0][-4:], ['input', 'tap', '60', '60'])
+
+    def test_no_tap_when_foreground_changes_after_dump(self):
+        self.adb.side_effect = [FOCUS, b'dumped to: file', GAME_NODE, RESUMED, b'mCurrentFocus=null'] + [b'mCurrentFocus=null']*7
+        with patch.object(emulator.time, 'sleep'), patch.object(emulator, 'diagnose') as evidence:
+            with self.assertRaisesRegex(AssertionError, 'Нет элемента: Tap'):
+                emulator.visible('qa', 'Tap', True)
+        evidence.assert_called_once_with('qa', 'failed')
+        self.assertFalse(any('tap' in call.args[0] for call in self.adb.call_args_list))
+
+    def test_after_real_reboot_reinstall_must_resume_then_show_nitro(self):
+        qa = 'ru.yuliagrozovenko.neonrun.qa'
+        demo = 'ru.yuliagrozovenko.neonrun.demo'
+        events = []
+        with patch.object(emulator, 'SCREEN', Path(os.environ['RUNNER_TEMP']) / 'smoke'), \
+                patch.object(emulator, 'owned'), patch.object(emulator.time, 'sleep'), \
+                patch.object(emulator, 'boot', side_effect=lambda **kw: events.append(('boot', kw)) or 'first'), \
+                patch.object(emulator, 'adb', side_effect=lambda *a, **_: events.append(a)), \
+                patch.object(emulator, 'airplane', side_effect=lambda: events.append(('airplane',))), \
+                patch.object(emulator, 'start', side_effect=lambda mode: events.append(('install/start', mode)) or
+                             {'qa': qa, 'demo': demo}[mode]), \
+                patch.object(emulator, 'visible', side_effect=lambda *a, **kw: events.append((a, kw))), \
+                patch.object(emulator, 'capture'), patch.object(emulator, 'diagnose'), \
+                patch.object(emulator, 'shell', side_effect=lambda *a: events.append(a)):
+            emulator.main()
+        after_stop = events[events.index(('am', 'force-stop', qa)):]
+        self.assertEqual(after_stop[:9], [
+            ('am', 'force-stop', qa), ('reboot',), ('wait-for-disconnect',), ('boot', {'previous': 'first'}),
+            ('install/start', 'qa'), ('airplane',), ((qa, 'Продолжить'), {}),
+            ((qa, 'Продолжить'), {'tap': True}), ((qa, 'Нитро'), {}),
+        ])
+        self.assertIn(('install/start', 'demo'), after_stop)
+
+    def test_two_system_anrs_do_not_count_as_game_foreground(self):
+        for app in ('com.android.systemui', 'com.google.android.apps.nexuslauncher', 'qa'):
+            self.adb.reset_mock()
+            self.adb.side_effect = [f'mCurrentFocus=Window{{aaa u0 Application Not Responding: {app}}}\n'
+                                    'mFocusedApp=ActivityRecord{bbb u0 qa/.MainActivity t9}'.encode()]
+            with patch.object(emulator.time, 'sleep'), patch.object(emulator, 'diagnose') as evidence:
+                with self.assertRaisesRegex(RuntimeError, 'ANR Android.*' + app):
+                    emulator.visible('qa', 'Tap', True)
+            evidence.assert_called_once_with('qa', 'wrong-focus')
+            self.assertEqual(self.adb.call_count, 1)
+
+    def test_fresh_enabled_nonempty_accessibility_control_required(self):
+        self.assertEqual(emulator.control(GAME_NODE, 'qa', 'Tap'), (40, 40, 80, 80))
+        for value in (GAME_NODE.replace(b'"true"', b'"false"'),
+                      GAME_NODE.replace(b'[80,80]', b'[40,40]'),
+                      GAME_NODE.replace(b'/>', b'>'), b'', GAME_NODE.replace(b'Tap', b'Skip')):
+            self.assertIsNone(emulator.control(value, 'qa', 'Tap'))
 
 
 if __name__ == '__main__':
