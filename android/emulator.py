@@ -52,9 +52,19 @@ def boot_id():
     return value
 
 
-def airplane():
+def offline():
     if shell('settings', 'get', 'global', 'airplane_mode_on') != '1':
         raise RuntimeError('Не включился режим полёта')
+    # В авиарежиме Android может запомнить, что Wi-Fi оставили включённым.
+    # Ждём фактического исчезновения сети по умолчанию, не публикуя список сетей.
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        status = shell('dumpsys', 'connectivity')
+        if any(line.strip() == 'Active default network: none' for line in status.splitlines()):
+            print('Offline: airplane mode, no default network', flush=True)
+            return
+        time.sleep(0.5)
+    raise RuntimeError('Android сохранил сеть по умолчанию в режиме полёта')
 
 
 def boot(previous=None):
@@ -75,7 +85,8 @@ def boot(previous=None):
     # диалоги: ANR должен остаться видимым и завершить проверку ошибкой.
     shell('wm', 'dismiss-keyguard')
     shell('cmd', 'connectivity', 'airplane-mode', 'enable')
-    airplane()
+    shell('cmd', 'wifi', 'set-wifi-enabled', 'disabled')
+    offline()
     foreground(HOME, 'system-after-reboot' if previous else 'system-cold-boot', package_manager=True)
     return current
 
@@ -257,7 +268,7 @@ def main():
     adb('wait-for-disconnect', timeout=30)
     boot(previous=initial)
     qa = start('qa')
-    airplane()
+    offline()
     visible(qa, 'Продолжить')
     capture('03-checkpoint')
     visible(qa, 'Продолжить', tap=True)

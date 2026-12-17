@@ -11,6 +11,7 @@ BOOT_ID = b'12345678-1000-4000-abcd-000000000001'
 NEW_BOOT_ID = b'12345678-1000-4000-abcd-000000000002'
 FOCUS = b'mCurrentFocus=Window{abcdef0 u0 qa/.MainActivity}'
 RESUMED = b'topResumedActivity=ActivityRecord{abcdef0 u0 qa/.MainActivity t9}'
+NO_NETWORK = b'Active default network: none'
 GAME_NODE = b'<hierarchy><node package="qa" text="Tap" enabled="true" bounds="[40,40][80,80]"/></hierarchy>'
 
 
@@ -49,9 +50,16 @@ class GuardTest(unittest.TestCase):
                 self.assertIn(command[3:5], [['wait-for-device'], ['shell', 'getprop'], ['emu', 'avd']])
 
     def test_airplane_mode_mandatory(self):
-        self.adb.side_effect = [b'', b'1', self.name.encode()+b'\nOK', b'1', BOOT_ID, b'', b'', b'0']
+        self.adb.side_effect = [b'', b'1', self.name.encode()+b'\nOK', b'1', BOOT_ID, b'', b'', b'', b'0']
         with self.assertRaisesRegex(RuntimeError, 'режим полёта'):
             emulator.boot()
+
+    def test_airplane_with_wifi_default_is_not_offline(self):
+        self.adb.side_effect = [b'1', b'Active default network: 102']
+        with patch.object(emulator.time, 'monotonic', side_effect=[0, 1, 21]), \
+                patch.object(emulator.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'сохранил сеть'):
+                emulator.offline()
 
     def test_reboot_rejects_reconnected_previous_boot_before_any_changes(self):
         prefix = [b'', b'1', self.name.encode()+b'\nOK', b'1']
@@ -64,7 +72,7 @@ class GuardTest(unittest.TestCase):
         home = 'com.google.android.apps.nexuslauncher'
         win = f'mCurrentFocus=Window{{abc u0 {home}/.NexusLauncherActivity}}'.encode()
         top = f'topResumedActivity=ActivityRecord{{abc u0 {home}/.NexusLauncherActivity t1}}'.encode()
-        prefix = [b'', b'1', self.name.encode()+b'\nOK', b'1', NEW_BOOT_ID, b'', b'', b'1']
+        prefix = [b'', b'1', self.name.encode()+b'\nOK', b'1', NEW_BOOT_ID, b'', b'', b'', b'1', NO_NETWORK]
         queue = [win, top, b"Can't find service: package"] + [win, top, b'package:/system/framework/framework-res.apk']*2
         self.adb.side_effect = prefix + queue
         with patch.object(emulator.time, 'sleep'):
@@ -95,7 +103,7 @@ class GuardTest(unittest.TestCase):
                 patch.object(emulator, 'owned'), patch.object(emulator.time, 'sleep'), \
                 patch.object(emulator, 'boot', side_effect=lambda **kw: events.append(('boot', kw)) or 'first'), \
                 patch.object(emulator, 'adb', side_effect=lambda *a, **_: events.append(a)), \
-                patch.object(emulator, 'airplane', side_effect=lambda: events.append(('airplane',))), \
+                patch.object(emulator, 'offline', side_effect=lambda: events.append(('offline',))), \
                 patch.object(emulator, 'start', side_effect=lambda mode: events.append(('install/start', mode)) or
                              {'qa': qa, 'demo': demo}[mode]), \
                 patch.object(emulator, 'visible', side_effect=lambda *a, **kw: events.append((a, kw))), \
@@ -105,7 +113,7 @@ class GuardTest(unittest.TestCase):
         after_stop = events[events.index(('am', 'force-stop', qa)):]
         self.assertEqual(after_stop[:9], [
             ('am', 'force-stop', qa), ('reboot',), ('wait-for-disconnect',), ('boot', {'previous': 'first'}),
-            ('install/start', 'qa'), ('airplane',), ((qa, 'Продолжить'), {}),
+            ('install/start', 'qa'), ('offline',), ((qa, 'Продолжить'), {}),
             ((qa, 'Продолжить'), {'tap': True}), ((qa, 'Нитро'), {}),
         ])
         self.assertIn(('install/start', 'demo'), after_stop)
