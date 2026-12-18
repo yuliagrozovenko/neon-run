@@ -107,26 +107,50 @@ class GuardTest(unittest.TestCase):
                 patch.object(emulator, 'start', side_effect=lambda mode: events.append(('install/start', mode)) or
                              {'qa': qa, 'demo': demo}[mode]), \
                 patch.object(emulator, 'visible', side_effect=lambda *a, **kw: events.append((a, kw))), \
+                patch.object(emulator, 'live_readings', side_effect=lambda p: events.append(('live', p))), \
                 patch.object(emulator, 'boost_after_resume', side_effect=lambda p: events.append(('boost', p))), \
                 patch.object(emulator, 'capture'), patch.object(emulator, 'diagnose'), \
                 patch.object(emulator, 'shell', side_effect=lambda *a: events.append(a)):
             emulator.main()
         after_stop = events[events.index(('am', 'force-stop', qa)):]
-        self.assertEqual(after_stop[:9], [
+        self.assertEqual(after_stop[:8], [
             ('am', 'force-stop', qa), ('reboot',), ('wait-for-disconnect',), ('boot', {'previous': 'first'}),
             ('install/start', 'qa'), ('offline',), ((qa, 'Продолжить'), {}),
-            ((qa, 'Продолжить'), {'tap': True}), ((qa, 'Нитро'), {}),
+            ((qa, 'Продолжить'), {'tap': True}),
         ])
-        self.assertEqual(after_stop[9], ('boost', qa))
+        self.assertEqual(after_stop[8], ('boost', qa))
         self.assertIn(('install/start', 'demo'), after_stop)
 
-    def test_nitro_measurement_requires_both_metrics_in_game_package(self):
-        tree = ('<hierarchy><node package="qa" content-desc="Нитро, заряд 65%"/>'
-                '<node package="qa" content-desc="До финиша: 1123 м"/></hierarchy>').encode()
-        self.assertEqual(emulator.race_readings(tree, 'qa'), (65, 1123))
-        self.assertIsNone(emulator.race_readings(tree, 'other'))
-        self.assertIsNone(emulator.race_readings(tree.replace(b'65%', b'111%'), 'qa'))
-        self.assertIsNone(emulator.race_readings(tree.replace(b'1123', b'none'), 'qa'))
+    def test_live_nitro_requires_game_focus_valid_result_and_real_bounds(self):
+        qa = emulator.PACKAGE + '.qa'
+        dump = b'INSTRUMENTATION_RESULT: neonReading=65,1100,40,40,80,80\nINSTRUMENTATION_CODE: -1\n'
+        with patch.object(emulator, 'owned'), patch.object(emulator, 'resumed', return_value=qa), \
+                patch.object(emulator, 'current_focus', return_value=qa), \
+                patch.object(emulator, 'adb', return_value=dump) as adb:
+            self.assertEqual(emulator.live_readings(qa), (65,1100,(40,40,80,80)))
+            for invalid in [b'', dump.replace(b'65,', b'112,'), dump.replace(b'-1', b'0'),
+                            dump.replace(b',80,80', b',30,30'), dump.replace(b',1100,', b',0,')]:
+                adb.return_value = invalid
+                with self.assertRaises(AssertionError):
+                    emulator.live_readings(qa)
+            adb.reset_mock()
+            with self.assertRaises(ValueError):
+                emulator.live_readings('other')
+            with patch.object(emulator, 'resumed', return_value='other'), self.assertRaises(AssertionError):
+                emulator.live_readings(qa)
+            adb.assert_not_called()
+
+    def test_boost_requires_discharge_and_progress(self):
+        qa = emulator.PACKAGE + '.qa'
+        bounds = (40,40,80,80)
+        with patch.object(emulator, 'resumed', return_value=qa), \
+                patch.object(emulator, 'current_focus', return_value=qa), \
+                patch.object(emulator, 'shell') as shell:
+            for energy, distance in [(65, 900), (40, 1000)]:
+                with patch.object(emulator, 'live_readings', side_effect=[(65,1000,bounds),(energy,distance,bounds)]):
+                    with self.assertRaisesRegex(AssertionError, 'расхода заряда'):
+                        emulator.boost_after_resume(qa)
+                shell.assert_called_with('input','swipe','60','60','60','60','1200')
 
     def test_two_system_anrs_do_not_count_as_game_foreground(self):
         for app in ('com.android.systemui', 'com.google.android.apps.nexuslauncher', 'qa'):

@@ -242,60 +242,55 @@ def visible(package, text, tap=False):
     raise AssertionError('Нет элемента: ' + text)
 
 
-def race_readings(output, package):
-    """Только доступные названия в окне тестового приложения, не внутренности WebView."""
-    start, end = output.find(b'<hierarchy'), output.find(b'</hierarchy>')
-    if start < 0 or end < 0:
-        return None
-    try:
-        tree = ET.fromstring(output[start:end + len(b'</hierarchy>')])
-    except ET.ParseError:
-        return None
-    labels = [node.get(k, '') for node in tree.iter('node') if node.get('package') == package
-              for k in ('text', 'content-desc')]
-    def number(pattern):
-        found = [int(m.group(1)) for label in labels if (m := re.search(pattern, label))]
-        return found[0] if found and len(set(found)) == 1 else None
-    energy = number(r'Нитро, заряд (\d+)%')
-    distance = number(r'До финиша: (\d+) м')
-    if energy is None or distance is None or energy > 100:
-        return None
-    return energy, distance
+def live_readings(package):
+    # Отдельный самотест без Activity. Он только читает доступные показатели QA,
+    # не ждёт неподвижного кадра и не выставляет сам заряд, координаты или прогресс.
+    if package != PACKAGE + '.qa':
+        raise ValueError('Измерения только для QA-клиента')
+    owned()
+    if resumed() != package or current_focus('nitro-read', package) != package:
+        raise AssertionError('Нет фокуса QA-игры перед чтением')
+    output = adb('shell', 'am', 'instrument', '-w', '-r',
+                 'ru.yuliagrozovenko.neonprobe/.RacingReadings', timeout=10).decode()
+    m = re.search(r'(?m)^INSTRUMENTATION_RESULT: neonReading=(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\s*$', output)
+    if not m or not re.search(r'(?m)^INSTRUMENTATION_CODE: -1\s*$', output):
+        raise AssertionError('Не получены живые показания доступности гонки')
+    energy, distance, a, b, c, d = map(int, m.groups())
+    if not (0 <= energy <= 100 and distance > 0 and c > a and d > b):
+        raise AssertionError('Недостоверные показания гонки')
+    if resumed() != package or current_focus('nitro-read-done', package) != package:
+        raise AssertionError('Фокус изменился во время чтения')
+    return energy, distance, (a, b, c, d)
 
 
 def boost_after_resume(package):
-    # Один и тот же пакет и AVD; свежие координаты и фокус перед удержанием.
-    owned()
-    foreground({package}, 'nitro-before', package)
-    first = dump()
-    before = race_readings(first, package)
-    bounds = control(first, package, 'Нитро')
-    if not before or before[0] < 15 or not bounds:
-        raise AssertionError('Нет доступных показаний до нитро после восстановления')
-    a, b, c, d = bounds
+    energy, distance, (a, b, c, d) = live_readings(package)
+    if energy < 15:
+        raise AssertionError('Недостаточно исходного заряда для проверки')
     x, y = str((a+c)//2), str((b+d)//2)
     if resumed() != package or current_focus('nitro-hold', package) != package:
         raise AssertionError('Фокус потерян перед удержанием нитро')
     shell('input', 'swipe', x, y, x, y, '1200')
-    after = race_readings(dump(), package)
-    if (resumed() != package or current_focus('nitro-after', package) != package or not after or
-            not (after[0] < before[0] and after[1] < before[1])):
-        raise AssertionError(f'Нет совместного расхода заряда и движения: {before} → {after}')
-    print(f'Нитро после перезагрузки: заряд {before[0]} → {after[0]}%, '
-          f'до финиша {before[1]} → {after[1]} м', flush=True)
-    (SCREEN / 'nitro-after-reboot.txt').write_text(f'{before} → {after} (заряд %, остаток м)\n')
+    after, remaining, _ = live_readings(package)
+    if not (after < energy and remaining < distance):
+        raise AssertionError(f'Нет совместного расхода заряда и движения: {(energy,distance)} → {(after,remaining)}')
+    msg = f'Нитро после перезагрузки: заряд {energy} → {after}%, до финиша {distance} → {remaining} м'
+    print(msg, flush=True)
+    (SCREEN / 'nitro-after-reboot.txt').write_text(msg + '\n', encoding='utf-8')
 
 
 def main():
     SCREEN.mkdir(exist_ok=True)
     initial = boot()
     qa = start('qa')
+    owned()
+    adb('install', '-t', str(OUT.parent / 'android-test-tools/neon-probe.apk'))
     time.sleep(2)
     diagnose(qa, '00-launch')
     visible(qa, 'Старт')
     capture('01-splash')
     visible(qa, 'Старт', tap=True)
-    visible(qa, 'Нитро')
+    live_readings(qa)
     capture('02-race')
     shell('input', 'keyevent', '4')
     visible(qa, 'Продолжить')
@@ -303,7 +298,7 @@ def main():
     visible(qa, 'Рубин')
     shell('input', 'keyevent', '4')
     visible(qa, 'Продолжить', tap=True)
-    visible(qa, 'Нитро')
+    live_readings(qa)
     shell('input', 'keyevent', '3')
     time.sleep(3)
     owned()
@@ -316,7 +311,6 @@ def main():
     visible(qa, 'Продолжить')
     capture('03-checkpoint')
     visible(qa, 'Продолжить', tap=True)
-    visible(qa, 'Нитро')
     boost_after_resume(qa)
     shell('input', 'keyevent', '3')
     demo = start('demo')
