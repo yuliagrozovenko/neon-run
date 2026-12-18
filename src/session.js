@@ -282,15 +282,15 @@ export async function session(options) {
     }
     result()
   }
-  function stages(page = chapter(api.data.level), back = menu) {
+  function stages(page = chapter(api.data.level), back = menu, focus = null) {
     const pages = options.chapters.length
     const unlocked = Math.min(LEVELS, api.data.stars.length + 1)
     const lastPage = chapter(unlocked)
     const { first, count } = chapterRange(page)
     const handlers = {
-      prev: () => stages((page + pages - 1) % pages, back),
-      next: () => stages((page + 1) % pages, back),
-      unlocked: () => stages(lastPage, back),
+      prev: () => stages((page + pages - 1) % pages, back, 'prev'),
+      next: () => stages((page + 1) % pages, back, 'next'),
+      unlocked: () => stages(lastPage, back, String(unlocked)),
       back,
     }
     const levels = Array.from({ length: count }, (_, i) => {
@@ -330,6 +330,13 @@ export async function session(options) {
       handlers,
       back
     )
+    for (const [action, title] of [
+      ['prev', 'Предыдущая глава'],
+      ['next', 'Следующая глава'],
+    ])
+      modal.querySelector('[data-act=' + action + ']').setAttribute('aria-label', title)
+    modal.querySelector('.pages b').setAttribute('aria-live', 'polite')
+    if (focus) modal.querySelector('[data-act="' + focus + '"]')?.focus({ preventScroll: true })
   }
   async function outside(work, after) {
     if (pending) return
@@ -453,19 +460,19 @@ export async function session(options) {
         : ''
     show(
       options.title,
-      button('play', started ? 'Продолжить' : 'К игре', 'primary') +
-        (started
-          ? ''
-          : button('sprint', 'Кубок «Три огня»') +
-            button('daily', 'Ночная смена · трасса дня', 'shift-link')) +
+      `<section class="pit-board" aria-label="Пит-лейн"><p class="pit-stage">Пит-лейн · Трасса ${String(api.data.level).padStart(2, '0')}</p>` +
+        button('play', started ? 'Продолжить' : 'К игре', 'primary') +
+        '<div class="pit-group">' +
+        (started ? '' : button('sprint', 'Кубок «Три огня»') + button('daily', 'Ночная смена · трасса дня')) +
         button('map', options.map) +
         button('restart', 'Начать заново') +
         ghostButton +
+        '</div><div class="pit-group pit-tools">' +
         button('shop', options.shop) +
         button('help', 'Как играть') +
         button('sound', api.data.sound ? 'Звук включён' : 'Звук выключен') +
         button('audio', 'Музыка и эффекты') +
-        `<p id="who"></p>${auth}<p role="status">${message}</p>`,
+        `</div><p id="who"></p>${auth}<p role="status">${message}</p></section>`,
       {
         play: resume,
         sprint: openSprint,

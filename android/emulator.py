@@ -242,6 +242,50 @@ def visible(package, text, tap=False):
     raise AssertionError('Нет элемента: ' + text)
 
 
+def race_readings(output, package):
+    """Только доступные названия в окне тестового приложения, не внутренности WebView."""
+    start, end = output.find(b'<hierarchy'), output.find(b'</hierarchy>')
+    if start < 0 or end < 0:
+        return None
+    try:
+        tree = ET.fromstring(output[start:end + len(b'</hierarchy>')])
+    except ET.ParseError:
+        return None
+    labels = [node.get(k, '') for node in tree.iter('node') if node.get('package') == package
+              for k in ('text', 'content-desc')]
+    def number(pattern):
+        found = [int(m.group(1)) for label in labels if (m := re.search(pattern, label))]
+        return found[0] if found and len(set(found)) == 1 else None
+    energy = number(r'Нитро, заряд (\d+)%')
+    distance = number(r'До финиша: (\d+) м')
+    if energy is None or distance is None or energy > 100:
+        return None
+    return energy, distance
+
+
+def boost_after_resume(package):
+    # Один и тот же пакет и AVD; свежие координаты и фокус перед удержанием.
+    owned()
+    foreground({package}, 'nitro-before', package)
+    first = dump()
+    before = race_readings(first, package)
+    bounds = control(first, package, 'Нитро')
+    if not before or before[0] < 15 or not bounds:
+        raise AssertionError('Нет доступных показаний до нитро после восстановления')
+    a, b, c, d = bounds
+    x, y = str((a+c)//2), str((b+d)//2)
+    if resumed() != package or current_focus('nitro-hold', package) != package:
+        raise AssertionError('Фокус потерян перед удержанием нитро')
+    shell('input', 'swipe', x, y, x, y, '1200')
+    after = race_readings(dump(), package)
+    if (resumed() != package or current_focus('nitro-after', package) != package or not after or
+            not (after[0] < before[0] and after[1] < before[1])):
+        raise AssertionError(f'Нет совместного расхода заряда и движения: {before} → {after}')
+    print(f'Нитро после перезагрузки: заряд {before[0]} → {after[0]}%, '
+          f'до финиша {before[1]} → {after[1]} м', flush=True)
+    (SCREEN / 'nitro-after-reboot.txt').write_text(f'{before} → {after} (заряд %, остаток м)\n')
+
+
 def main():
     SCREEN.mkdir(exist_ok=True)
     initial = boot()
@@ -273,6 +317,7 @@ def main():
     capture('03-checkpoint')
     visible(qa, 'Продолжить', tap=True)
     visible(qa, 'Нитро')
+    boost_after_resume(qa)
     shell('input', 'keyevent', '3')
     demo = start('demo')
     visible(demo, 'Старт')

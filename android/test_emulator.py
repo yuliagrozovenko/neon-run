@@ -107,6 +107,7 @@ class GuardTest(unittest.TestCase):
                 patch.object(emulator, 'start', side_effect=lambda mode: events.append(('install/start', mode)) or
                              {'qa': qa, 'demo': demo}[mode]), \
                 patch.object(emulator, 'visible', side_effect=lambda *a, **kw: events.append((a, kw))), \
+                patch.object(emulator, 'boost_after_resume', side_effect=lambda p: events.append(('boost', p))), \
                 patch.object(emulator, 'capture'), patch.object(emulator, 'diagnose'), \
                 patch.object(emulator, 'shell', side_effect=lambda *a: events.append(a)):
             emulator.main()
@@ -116,7 +117,16 @@ class GuardTest(unittest.TestCase):
             ('install/start', 'qa'), ('offline',), ((qa, 'Продолжить'), {}),
             ((qa, 'Продолжить'), {'tap': True}), ((qa, 'Нитро'), {}),
         ])
+        self.assertEqual(after_stop[9], ('boost', qa))
         self.assertIn(('install/start', 'demo'), after_stop)
+
+    def test_nitro_measurement_requires_both_metrics_in_game_package(self):
+        tree = ('<hierarchy><node package="qa" content-desc="Нитро, заряд 65%"/>'
+                '<node package="qa" content-desc="До финиша: 1123 м"/></hierarchy>').encode()
+        self.assertEqual(emulator.race_readings(tree, 'qa'), (65, 1123))
+        self.assertIsNone(emulator.race_readings(tree, 'other'))
+        self.assertIsNone(emulator.race_readings(tree.replace(b'65%', b'111%'), 'qa'))
+        self.assertIsNone(emulator.race_readings(tree.replace(b'1123', b'none'), 'qa'))
 
     def test_two_system_anrs_do_not_count_as_game_foreground(self):
         for app in ('com.android.systemui', 'com.google.android.apps.nexuslauncher', 'qa'):

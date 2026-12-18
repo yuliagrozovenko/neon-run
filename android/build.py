@@ -72,7 +72,7 @@ def build(tmp):
             run(TOOLS / 'apksigner', 'verify', '--verbose', apk)
         run(TOOLS / 'zipalign', '-c', '4', apk)
         info = run(TOOLS / 'aapt', 'dump', 'badging', apk, capture_output=True, text=True).stdout
-        for need in [f"package: name='{package}' versionCode='10400' versionName='{version}'",
+        for need in [f"package: name='{package}' versionCode='10401' versionName='{version}'",
                      "sdkVersion:'26'", "targetSdkVersion:'36'", f"application-label:'{title}'",
                      f"launchable-activity: name='{BASE}.MainActivity'"]:
             require(need in info, need)

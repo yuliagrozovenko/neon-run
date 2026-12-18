@@ -36,7 +36,7 @@ def package():
     require(0 < len(info['title']) <= 30 and 0 < len(info['short']) <= 80 and
             0 < len(info['description']) <= 4000, 'Store copy')
     version = json.loads((ROOT / 'package.json').read_text())['version']
-    require(info['versionName'] == version and info['versionCode'] == 10400 and
+    require(info['versionName'] == version and info['versionCode'] == 10401 and
             info['packageCandidate'] == 'ru.yuliagrozovenko.neonrun', 'Release metadata')
     icon = (ROOT / 'promo/icon.png').read_bytes()
     require(icon[:8] == b'\x89PNG\r\n\x1a\n' and icon[16:24] == (512).to_bytes(4, 'big') * 2 and
