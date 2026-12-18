@@ -14,9 +14,9 @@
   --on: #0a1039;
   --ink: #f3f5ff;
   --back: #110a37;
-  --panel: #110d30;
-  --line: #5b477d;
-  --surface: #211641;
+  --panel: #101523;
+  --line: #384354;
+  --surface: #202a39;
   --radius: 3px;
   --safe-bottom: max(var(--inset-bottom, 0px), env(safe-area-inset-bottom));
 }
@@ -105,7 +105,7 @@ header small {
   display: block;
   color: #a6f6ff;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.035em;
   font-size: clamp(10px, 1.35vh, 16px);
   margin-bottom: 3px;
 }
@@ -191,7 +191,7 @@ h1 span {
   letter-spacing: 0.08em;
   padding: 0.35em 2em;
   transform: skewX(-12deg);
-  box-shadow: 5px 5px #fc316d;
+  box-shadow: 3px 4px #101623;
 }
 #go span {
   font-size: 0.77em;
@@ -924,4 +924,53 @@ dialog .sprint-brief {
   .levels button {
     padding-inline: 2px;
   }
+}
+
+/* Сводка заезда отделена от режимов и настроек тем же ритмом, что деления трассы. */
+#modal:has(.pit-board) {
+  text-align: left;
+}
+#modal:has(.pit-board) h2 {
+  margin-bottom: 4px;
+}
+.pit-board .pit-stage {
+  margin: 0 0 16px;
+  padding-left: 8px;
+  border-left: 3px solid var(--accent);
+  font-variant-numeric: tabular-nums;
+  color: #b6c4d2;
+}
+.pit-board > .primary {
+  margin: 0;
+}
+.pit-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  margin-top: 16px;
+}
+.pit-group button {
+  margin: 0;
+  padding: 8px;
+  font-size: 15px;
+  line-height: 1.15;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.pit-tools {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.pit-tools button {
+  background: transparent;
+  border-color: transparent;
+  text-align: left;
+}
+.pit-tools button:hover {
+  background: var(--surface);
+}
+.pit-board #who {
+  margin: 12px 0 0;
+  color: #b6c4d2;
+  font-size: 13px;
 }

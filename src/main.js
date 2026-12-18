@@ -68,10 +68,14 @@ const dash = {
     value === null ? el.style.removeProperty('--charge') : el.style.setProperty('--charge', value)
   ),
   speed: hudField('speed'),
-  meters: hudField('meters'),
+  meters: hudField('meters', (el, value) => {
+    el.textContent = value
+    el.setAttribute('aria-label', 'До финиша: ' + value)
+  }),
   timer: hudField('timer'),
   progress: hudField('progress', (el, value) => (el.style.width = value)),
   boost: hudField('boost', (el, value) => (el.style.width = value)),
+  chargeLabel: hudField('nitro', (el, value) => el.setAttribute('aria-label', 'Нитро, заряд ' + value + '%')),
   nitro: hudField('nitro', (el, value) => el.classList.toggle('lit', value)),
   note: hudField('note'),
   split: hudField('replay-split'),
@@ -247,6 +251,7 @@ function update() {
   dash.timer(Math.max(0, s.limit - s.elapsed).toFixed(1) + ' с')
   dash.progress(s.progress * 100 + '%')
   dash.boost(s.energy + '%')
+  dash.chargeLabel(Math.round(s.energy / 5) * 5)
   dash.nitro(s.boost)
   if ($('health').dataset.hp != s.health) {
     $('health').dataset.hp = s.health

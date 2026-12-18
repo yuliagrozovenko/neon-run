@@ -49,6 +49,7 @@ jobs:
         run: |
           npm run test:android
           npm run android:apk
+          python3 android/build_probe.py
         env:
           CHROMIUM: /usr/bin/google-chrome
       - name: Airplane mode, system Back, restart, reinstall and separate demo

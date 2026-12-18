@@ -135,8 +135,8 @@ class PublicationTest(unittest.TestCase):
             output = f'Signer #1 certificate DN: {dn}\nSigner #1 certificate SHA-256 digest: {pin}'
             with patch.object(pub, 'run', return_value=output), self.assertRaisesRegex(ValueError, 'тестовая'):
                 pub.publisher(Path('release.apk'), pin)
-        pub.check_upgrade(pin, pin.upper(), 10300)
-        for previous, code in [(pin, 10400), (pin, 11000), ('b' * 64, 10399), (pin, None), ('', 10100)]:
+        pub.check_upgrade(pin, pin.upper(), 10400)
+        for previous, code in [(pin, 10401), (pin, 11000), ('b' * 64, 10399), (pin, None), ('', 10100)]:
             with self.assertRaises(ValueError):
                 pub.check_upgrade(pin, previous, code)
 

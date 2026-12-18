@@ -120,6 +120,43 @@ try {
   }
   await tap('#go')
   await page.waitForFunction((m) => document.querySelector('#meters').textContent !== m, at)
+  const nitro = page.locator('#nitro')
+  const beforeEnergy = parseInt((await nitro.getAttribute('aria-label')).match(/(\d+)%/)[1])
+  const beforeMeters = parseInt(await text('#meters'))
+  const bounds = await nitro.boundingBox()
+  assert.ok(bounds && beforeEnergy >= 15)
+  const press = await page.context().newCDPSession(page)
+  try {
+    await press.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }],
+    })
+    await page.waitForFunction(
+      ([energy, meters]) =>
+        document.querySelector('#nitro').classList.contains('lit') &&
+        parseInt(
+          document
+            .querySelector('#nitro')
+            .getAttribute('aria-label')
+            .match(/(\d+)%/)[1]
+        ) < energy &&
+        parseInt(document.querySelector('#meters').textContent) < meters,
+      [beforeEnergy, beforeMeters]
+    )
+    console.log(
+      'После восстановления: заряд',
+      beforeEnergy,
+      '→',
+      await nitro.getAttribute('aria-label'),
+      '; до финиша',
+      beforeMeters,
+      '→',
+      await text('#meters')
+    )
+  } finally {
+    await press.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await press.detach()
+  }
   assert.equal(await back(), true)
   await act('audio')
   assert.match(await text('#modal'), /Музыка/)
