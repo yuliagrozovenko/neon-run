@@ -1,0 +1,88 @@
+name: Neon QA50
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: neon-qa50-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  prepare:
+    # Не запускаем длинную серию для fork, закрытого репозитория или чужой задачи.
+    if: github.event.repository.visibility == 'public' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/neon-unslop-50'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Подготовить только стандартный GitHub-hosted runner
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          test -x "$CHROMIUM"
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get -q update && sudo apt-get -q install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools'
+      - run: npm ci
+      - name: Собрать без издательских ключей и записать реальные игровые материалы
+        run: |
+          set -euo pipefail
+          npm run package
+          git diff --exit-code
+          npm run android:apk
+          npm run publication:media
+          npm run publication:pack
+          npm run check:publication
+          git diff --exit-code
+      - name: Передать неизменные входные байты пяти этапам
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neon-qa50-inputs
+          # Открытые ассеты этой ветки, созданная музыка и неподписанный APK.
+          # Полезное содержимое dossier прошло check:publication; ни сертификатов, ни среды.
+          path: |
+            dist/publication-art/*.png
+            dist/publication-art/tablet/*.jpg
+            dist/android/NeonRun-unsigned.apk
+            dist/rustore/index.html
+            dist/NeonRun-publication.zip
+            dist/NeonRun-uploads-draft.zip
+            promo/*.mp4
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  rounds01:
+    needs: prepare
+    uses: ./.github/workflows/qa50-stage.yml
+    with: { first: 1, through: 10 }
+  rounds11:
+    needs: rounds01
+    uses: ./.github/workflows/qa50-stage.yml
+    with: { first: 11, through: 20 }
+  rounds21:
+    needs: rounds11
+    uses: ./.github/workflows/qa50-stage.yml
+    with: { first: 21, through: 30 }
+  rounds31:
+    needs: rounds21
+    uses: ./.github/workflows/qa50-stage.yml
+    with: { first: 31, through: 40 }
+  rounds41:
+    needs: rounds31
+    uses: ./.github/workflows/qa50-stage.yml
+    with: { first: 41, through: 50 }

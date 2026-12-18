@@ -39,7 +39,7 @@ def apk_assets():
     return sha(apk)
 
 
-def series(output):
+def series(output, first, through):
     root = Path.cwd().resolve()
     out = output.resolve()
     if not (root / 'src/scene.js').is_file() or out.is_relative_to(root):
@@ -57,7 +57,7 @@ def series(output):
         record.write_text(json.dumps(identity, indent=2) + '\n')
     widths = [320, 360, 390, 430, 667, 740, 844, 1024, 1280, 1440]
     heights = [568, 640, 844, 768, 375, 360, 390, 768, 720, 900]
-    for i in range(1, 51):
+    for i in range(1, through + 1):
         n = f'{i:02d}'
         result = out / (n + '.json')
         log = out / (n + '.log')
@@ -66,6 +66,8 @@ def series(output):
             if r.get('candidate') != identity or r.get('cycle') != i or r.get('status') != 'passed' or sha(log) != r['logSHA256']:
                 raise RuntimeError('Нельзя продолжить журнал со сбойным или изменённым циклом ' + n)
             continue
+        if i < first:
+            raise RuntimeError('Отсутствует результат предыдущей части: ' + n)
         if log.exists():
             raise RuntimeError('Незавершённый журнал ' + n + '; сохраните его перед новым запуском')
         index = (i - 1) % 10
@@ -104,5 +106,9 @@ def series(output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--first', type=int, default=1, help='предыдущие номера обязаны иметь проверенный журнал')
+    parser.add_argument('--through', type=int, default=50, help='последний номер этого этапа включительно')
     opts = parser.parse_args()
-    series(opts.output)
+    if not 1 <= opts.first <= opts.through <= 50:
+        parser.error('Диапазон должен входить в 1..50')
+    series(opts.output, opts.first, opts.through)
