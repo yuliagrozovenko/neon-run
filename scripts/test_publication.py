@@ -14,7 +14,10 @@ def make_zip(entries):
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w') as archive:
         for name, payload in entries:
-            archive.writestr(name, payload)
+            # Preserve the archive fixture verbatim on Windows as well as Unix.
+            info = zipfile.ZipInfo()
+            info.filename = name
+            archive.writestr(info, payload)
     return data.getvalue()
 
 
