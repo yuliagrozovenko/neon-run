@@ -738,22 +738,28 @@ test('OK: a signed late payment can settle before the first login on the updated
   const { join } = await import('node:path')
   const { tmpdir } = await import('node:os')
   const dir = mkdtempSync(join(tmpdir(), 'neon-ok-test-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let database
+  // Windows keeps SQLite files locked until the last connection closes.
+  t.after(() => {
+    database?.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const local = { ...env, VK_DATABASE: join(dir, 'fixture.sqlite') }
-  const before = createService(local, { clock: () => now })
-  const { token } = before.api('session', { launch: launch('ok') })
-  const { item } = before.api('checkout', { sku: ids[2], price: 21 }, token)
-  before.vkCallback(okQuote(item))
-  before.close()
+  database = createService(local, { clock: () => now })
+  const { token } = database.api('session', { launch: launch('ok') })
+  const { item } = database.api('checkout', { sku: ids[2], price: 21 }, token)
+  database.vkCallback(okQuote(item))
+  database.close()
+  database = undefined
   // Имитируем установку 1.3: только в новой одноразовой БД нет таблицы привязок.
-  const fixture = new DatabaseSync(local.VK_DATABASE)
-  fixture.exec('DROP TABLE ok_bindings')
-  fixture.close()
-  const after = createService({ ...local, VK_DISABLE_NEW_ORDERS: 'yes' }, { clock: () => now })
-  t.after(() => after.close())
-  assert.equal(after.okCallback(okNotice(item)), true)
-  assert.equal(after.okCallback(okNotice(item)), true)
-  assert.equal(after.api('session', { launch: launch('ok') }).state.reserve, 100)
+  database = new DatabaseSync(local.VK_DATABASE)
+  database.exec('DROP TABLE ok_bindings')
+  database.close()
+  database = undefined
+  database = createService({ ...local, VK_DISABLE_NEW_ORDERS: 'yes' }, { clock: () => now })
+  assert.equal(database.okCallback(okNotice(item)), true)
+  assert.equal(database.okCallback(okNotice(item)), true)
+  assert.equal(database.api('session', { launch: launch('ok') }).state.reserve, 100)
 })
 
 test('VK and OK: an unanswered permanent quote blocks a second purchase, not a late confirmation', (t) => {

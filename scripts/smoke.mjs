@@ -26,6 +26,15 @@ async function open(
   const page = await browser.newPage({ viewport, hasTouch: true, reducedMotion: 'reduce' })
   page.setDefaultTimeout(16000)
   if (clock) {
+    // Repeated pixel reads can switch Chromium from GPU to software rendering,
+    // changing antialiasing between identical paused frames. Keep one backend.
+    await page.addInitScript(() => {
+      const native = HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext = function (kind, options) {
+        if (kind === '2d' && this.id === 'scene') options = { ...options, willReadFrequently: true }
+        return native.call(this, kind, options)
+      }
+    })
     await page.clock.install({ time: 0 })
     await page.clock.pauseAt(60000)
   }

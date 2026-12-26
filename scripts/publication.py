@@ -270,7 +270,8 @@ def unpackable(archive, limit):
     names = set()
     total = 0
     for entry in archive.infolist():
-        safe_name(entry.filename)
+        safe_name(entry.orig_filename)
+        require(entry.filename == entry.orig_filename, 'Изменённое имя в архиве')
         require(not stat.S_ISLNK(entry.external_attr >> 16) and not entry.flag_bits & 1, entry.filename)
         require(entry.filename.casefold() not in names and entry.file_size, 'Дубль или пустой: ' + entry.filename)
         names.add(entry.filename.casefold())

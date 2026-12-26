@@ -10,6 +10,7 @@ import { lanes } from '../src/game.js'
 const game = await readFile('release/NeonRun.html')
 const browser = await launchBrowser()
 const publication = process.argv.includes('--publication')
+const silent = process.argv.includes('--silent')
 const seconds = 12
 const fps = 25
 await mkdir('promo', { recursive: true })
@@ -46,21 +47,23 @@ async function capture(level, name, frames, format) {
     let encoder, closed
     if (video) {
       // Та же партитура, что в игре, отдельно от звуков мотора и эффектов. Виртуальное время не замедляет аудио.
-      await installAudioFixture(page)
-      const pcm = await page.evaluate(
-        async ([level, seconds]) => {
-          const { renderScore } = await window.audioFixture()
-          const samples = new Uint8Array((await renderScore(level, seconds)).buffer)
-          let bytes = ''
-          for (let n = 0; n < samples.length; n += 8192)
-            bytes += String.fromCharCode(...samples.subarray(n, n + 8192))
-          return btoa(bytes)
-        },
-        [level, frames / fps]
-      )
-      await writeFile('dist/promo.f32', Buffer.from(pcm, 'base64'))
+      if (!silent) {
+        await installAudioFixture(page)
+        const pcm = await page.evaluate(
+          async ([level, seconds]) => {
+            const { renderScore } = await window.audioFixture()
+            const samples = new Uint8Array((await renderScore(level, seconds)).buffer)
+            let bytes = ''
+            for (let n = 0; n < samples.length; n += 8192)
+              bytes += String.fromCharCode(...samples.subarray(n, n + 8192))
+            return btoa(bytes)
+          },
+          [level, frames / fps]
+        )
+        await writeFile('dist/promo.f32', Buffer.from(pcm, 'base64'))
+      }
       encoder = spawn(
-        'ffmpeg',
+        process.env.FFMPEG || 'ffmpeg',
         [
           '-loglevel',
           'error',
@@ -73,14 +76,7 @@ async function capture(level, name, frames, format) {
           'mjpeg',
           '-i',
           'pipe:0',
-          '-f',
-          'f32le',
-          '-ar',
-          '24000',
-          '-ac',
-          '1',
-          '-i',
-          'dist/promo.f32',
+          ...(silent ? ['-an'] : ['-f', 'f32le', '-ar', '24000', '-ac', '1', '-i', 'dist/promo.f32']),
           '-vf',
           'scale=in_range=full:out_range=tv,format=yuv420p,setsar=1',
           '-c:v',
@@ -91,12 +87,9 @@ async function capture(level, name, frames, format) {
           '22',
           '-preset',
           'medium',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '80k',
-          '-af',
-          'afade=t=out:st=' + (frames / fps - 0.6) + ':d=0.6',
+          ...(silent
+            ? []
+            : ['-c:a', 'aac', '-b:a', '80k', '-af', 'afade=t=out:st=' + (frames / fps - 0.6) + ':d=0.6']),
           '-movflags',
           '+faststart',
           'promo/' + name,
@@ -148,7 +141,8 @@ async function capture(level, name, frames, format) {
 try {
   if (publication || process.argv.includes('--video')) {
     await capture(1, 'gameplay.mp4', fps * seconds, 'video')
-    await capture(1, 'portrait.mp4', fps * seconds, 'portrait')
+    if (publication || !process.argv.includes('--landscape'))
+      await capture(1, 'portrait.mp4', fps * seconds, 'portrait')
     if (publication)
       for (const format of ['video', 'portrait']) {
         for (const level of [161, 241]) await capture(level, format + '-' + level + '.mp4', fps * 5, format)
