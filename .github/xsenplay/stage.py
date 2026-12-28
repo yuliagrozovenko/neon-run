@@ -1,6 +1,7 @@
 """Make a data-only candidate. This job has no deployment or signing credentials."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -30,7 +31,7 @@ def source(event):
     check(os.environ['GITHUB_REPOSITORY'] == CONFIG['repo'], 'Repository mismatch')
     check(sha == os.environ['GITHUB_SHA'] and re.fullmatch('[0-9a-f]{40}', sha), 'Checkout mismatch')
     tag = None
-    if event == 'release':
+    if event == 'release' or (event == 'workflow_dispatch' and os.environ.get('XSP_MODE') == 'publish'):
         for part, expected in {'server': '44692391238bf0116a90f5f06daed25994423a3f'}.items():
             check(git('rev-parse', 'HEAD:' + part) == expected, 'Server contract changed, review before deployment')
     if os.environ['GITHUB_REF_TYPE'] == 'tag':
@@ -92,6 +93,24 @@ def audit(path, channel):
             check(b'VKWebAppInit' in tags, 'VK Bridge missing')
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
+def contents(archives):
+    """Digest channel, relative path and bytes. ZIP timestamps and compression do not count."""
+    if set(archives) not in ({'web.zip'}, {'web.zip', 'site.zip'}):
+        raise ValueError('Missing web channel')
+    rows = []
+    for channel, raw in sorted(archives.items()):
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            entries = [i for i in z.infolist() if not i.is_dir()]
+            names = {i.filename.casefold() for i in entries}
+            if not (0 < len(entries) == len(names) <= 2500 and 'index.html' in names
+                    and sum(i.file_size for i in entries) <= 100 * 1024**2):
+                raise ValueError('Invalid game archive')
+            for item in sorted(entries, key=lambda i: i.filename):
+                digest = hashlib.sha256(z.read(item)).hexdigest()
+                rows.append([channel, item.filename, digest])
+    return hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()
+
+
 def collect(out, meta):
     out.mkdir(parents=True,exist_ok=False)
     files = {}
@@ -106,7 +125,12 @@ def collect(out, meta):
             hashes = dict(line.split('  ',1)[::-1] for line in Path('release/SHA256SUMS.txt').read_text().splitlines())
             check(hashes[src.name] == files[dest.name], 'Native checksum mismatch')
     check('web.zip' in files, 'Missing web input')
-    manifest = dict(meta, files=files, sources=CONFIG['inputs'], pending=CONFIG['pending'])
+    digest = contents({k:(out/k).read_bytes() for k in ('web.zip','site.zip') if k in files})
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+            print('digest='+digest,file=f)
+            print('source='+meta['version'],file=f)
+    manifest = dict(meta, web_digest=digest, files=files, sources=CONFIG['inputs'], pending=CONFIG['pending'])
     (out/'candidate.json').write_text(json.dumps(manifest, indent=2,ensure_ascii=False)+'\n','utf8')
     print(json.dumps(manifest, ensure_ascii=False))
 
