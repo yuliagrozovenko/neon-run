@@ -1,0 +1,203 @@
+name: XsenPlay candidate
+on:
+  push:
+    branches: ['main', 'ci/xsenplay-candidate-*']
+    tags: ['xsenplay-v*']
+  pull_request:
+    branches: ['main']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xsenplay-candidate-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    if: github.repository == 'yuliagrozovenko/neon-run' && !github.event.deleted && (github.event_name != 'release' || (startsWith(github.ref, 'refs/tags/xsenplay-v') && !github.event.release.prerelease && github.event.release.author.id == 21234953))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      CHROMIUM: /usr/bin/google-chrome
+      NEW_TAG: ${{ github.event.created }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          persist-credentials: false
+      - name: Check revision and version
+        run: python3 -I -B .github/xsenplay/stage.py check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test and rebuild native channels
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check:release
+          npm run verify
+          git diff --exit-code HEAD -- .github README.md package.json package-lock.json release/
+      - name: Validate and collect only client files
+        run: python3 -I -B .github/xsenplay/stage.py collect --out "$RUNNER_TEMP/candidate"
+      - name: Keep a reviewable candidate
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: xsenplay-neon-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
+  delivery:
+    name: XsenPlay delivery
+    needs: build
+    if: >-
+      github.actor_id == '21234953' && github.triggering_actor == 'Xsenus' &&
+      ((github.event_name == 'release' && github.event.action == 'published' &&
+      github.event.release.author.id == 21234953 && !github.event.release.prerelease &&
+      startsWith(github.ref, 'refs/tags/xsenplay-v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Hand off the verified web channels without a checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XSP_GAME: neon
+        shell: python
+        run: |
+          # Separate job. Never check out or run game code here.
+          import hashlib, json, os, pathlib, re, subprocess, time, urllib.parse, urllib.request, zipfile
+          from io import BytesIO
+
+          env = os.environ
+          repo = env["GITHUB_REPOSITORY"]
+          sha = env["GITHUB_SHA"]
+          ref = env["GITHUB_REF"]
+          live = env["GITHUB_EVENT_NAME"] == "release"
+          origin = "https://xsenplay.ru/xp-release/"
+          game = env["XSP_GAME"]
+          run = env["GITHUB_RUN_ID"]
+          attempt = env["GITHUB_RUN_ATTEMPT"]
+          def require(ok, reason):
+              if not ok:
+                  raise SystemExit(reason)
+          def api(path, raw=False):
+              data = subprocess.check_output(["gh","api","--hostname","github.com","--method","GET",
+                                              "repos/"+repo+"/"+path],timeout=150)
+              return data if raw else json.loads(data)
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+          def current():
+              require(api("git/ref/heads/main")["object"]["sha"] == sha,"main has changed")
+              if live:
+                  release = api("releases/"+str(event["release"]["id"]))
+                  require(str(release["author"]["id"]) == "21234953" and release["tag_name"] == tag
+                          and release["published_at"] and not (release["draft"] or release["prerelease"]), "Release unavailable")
+                  target = api("git/ref/tags/"+tag)["object"]
+                  if target["type"]=="tag":
+                      target=api("git/tags/"+target["sha"])["object"]
+                  require(target["type"]=="commit" and target["sha"]==sha, "Tag changed")
+                  runs = api("actions/workflows/xsenplay.yml/runs?head_sha="+sha+"&event=push&per_page=100")["workflow_runs"]
+                  require(any(r["conclusion"]=="success" and r["head_sha"]==sha and r["head_branch"]=="main"
+                              for r in runs), "Wait for a successful main build before releasing")
+                  # Publishing a new tag can start the tag checks at the same time.
+                  until=time.monotonic()+360
+                  while True:
+                      checks = api("commits/"+sha+"/check-runs?per_page=100")
+                      require(len(checks["check_runs"])==checks["total_count"],"Check list truncated")
+                      jobs=[c for c in checks["check_runs"] if not (str(c.get("details_url") or "")+"/").startswith(
+                            "https://github.com/"+repo+"/actions/runs/"+run+"/")]
+                      if all(c["status"]=="completed" for c in jobs) or time.monotonic()>=until:
+                          break
+                      time.sleep(12)
+                  require(all(c["conclusion"] in ("success","skipped","neutral") for c in jobs),
+                      "Other checks are pending or failed")
+                  require(api("git/ref/heads/main")["object"]["sha"] == sha,"main has changed")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args):
+                  return None
+          client = urllib.request.build_opener(NoRedirect())
+          def send(action, body):
+              aud=origin+action+"/"+digest(body)
+              params=urllib.parse.urlencode({"audience":aud})
+              url=env["ACTIONS_ID_TOKEN_REQUEST_URL"]
+              token_req=urllib.request.Request(url+("&" if "?" in url else "?")+params,
+                      headers={"Authorization":"Bearer "+env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+              with client.open(token_req, timeout=25) as r:
+                  proof=json.load(r)["value"]
+              req=urllib.request.Request(origin+action,data=body,
+                  headers={"Authorization":"Bearer "+proof,"Content-Type":"application/octet-stream"})
+              try:
+                  with client.open(req,timeout=1050) as r:
+                      return json.load(r)
+              except urllib.error.HTTPError as exc:
+                  raise SystemExit("Release service HTTP "+str(exc.code)) from None
+
+          event=json.loads(pathlib.Path(env["GITHUB_EVENT_PATH"]).read_bytes())
+          tag=ref.removeprefix("refs/tags/") if live else None
+          require(env["GITHUB_ACTOR_ID"]=="21234953" and env["GITHUB_TRIGGERING_ACTOR"].lower()=="xsenus",
+                  "Publisher mismatch")
+          require((live and event["action"]=="published" and re.fullmatch(r"xsenplay-v\d+\.\d+\.\d+",tag))
+                  or (not live and ref=="refs/heads/main" and env["GITHUB_EVENT_NAME"]=="workflow_dispatch"),
+                  "Unknown delivery event")
+          current()
+          label=f"xsenplay-{game}-{sha}-{attempt}"
+          items=api("actions/runs/"+run+"/artifacts?per_page=100")["artifacts"]
+          items=[a for a in items if a["name"]==label and not a["expired"]]
+          require(len(items)==1,"Re-run all jobs to produce a fresh artifact")
+          a=items[0]
+          require(0<a["size_in_bytes"]<550*1024**2 and str(a["workflow_run"]["id"])==run
+                  and a["workflow_run"]["head_sha"]==sha,"Artifact identity")
+          bundle=api("actions/artifacts/"+str(a["id"])+"/zip",True)
+          require("sha256:"+digest(bundle)==a["digest"],"Artifact checksum")
+          with zipfile.ZipFile(BytesIO(bundle)) as z:
+              require(len(z.infolist())<=6 and z.getinfo("candidate.json").file_size<=16384,"Invalid package")
+              manifest=json.loads(z.read("candidate.json"))
+              require(manifest["repository"]==repo and manifest["game"]==game and manifest["commit"]==sha
+                      and manifest["run"]==run and manifest["attempt"]==attempt and manifest["tag"]==tag
+                      and manifest["event"]==env["GITHUB_EVENT_NAME"] and manifest["production"] is False,
+                      "Invalid candidate")
+              payload=BytesIO()
+              with zipfile.ZipFile(payload,"w",compression=zipfile.ZIP_STORED) as target:
+                  target.writestr("candidate.json",z.read("candidate.json"))
+                  for name in ("web.zip","site.zip"):
+                      if name in manifest["files"]:
+                          require(z.getinfo(name).file_size<=100*1024**2,"Oversized client")
+                          data=z.read(name)
+                          require(digest(data)==manifest["files"][name],"Client checksum")
+                          target.writestr(name,data)
+          current()
+          status=send("receive",payload.getvalue())
+          require(status.get("game")==game and status.get("sha")==sha,"Incorrect delivery receipt")
+          print("XsenPlay",game,status["phase"],status["version"])
+          if live:
+              require(status["phase"]=="pending","No release to confirm")
+              current()
+              for path,checksum in status["public"].items():
+                  require(re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:js|css|html)",path)
+                          and ".." not in path,"Unexpected public path")
+                  url="https://"+game+".xsenplay.ru/"+("" if path=="index.html" else path)
+                  req=urllib.request.Request(url,headers={"Cache-Control":"no-cache","Accept-Encoding":"identity"})
+                  with client.open(req,timeout=12) as r:
+                      require(r.status==200 and digest(r.read(100*1024**2))==checksum,"External asset mismatch")
+              current()
+              answer=send("accept",json.dumps({"version":status["version"],"archive":status["archive"]}).encode())
+              require(answer["phase"]=="accepted","No receipt")
+              print("External verification passed. Release confirmed.")
+          else:
+              require(status["phase"]=="rehearsed","Rehearsal did not finish")
+              print("No public release was changed.")

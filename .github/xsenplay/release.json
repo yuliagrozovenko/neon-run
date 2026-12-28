@@ -1,0 +1,16 @@
+{
+  "repo": "yuliagrozovenko/neon-run",
+  "base": "main",
+  "game": "neon",
+  "inputs": {
+    "web": "release/web.zip",
+    "site": "release/site.zip",
+    "yandex": "release/yandex-ads.zip",
+    "vk": "release/vk.zip"
+  },
+  "pending": [
+    "xsenplay-integration",
+    "staging",
+    "rustore"
+  ]
+}
