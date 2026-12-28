@@ -41,13 +41,16 @@ for (const mode of [
   }
   await writeFile(dir + '/licenses.txt', notice)
   const data = {}
-  for (const entry of (await readdir(dir, { recursive: true, withFileTypes: true })).filter((f) =>
-    f.isFile()
-  )) {
-    const path = resolve(entry.parentPath, entry.name)
-    const key = path.slice(resolve(dir).length + 1).replaceAll('\\', '/')
-    data[key] = await readFile(path)
-  }
+  // Корневые файлы идут первыми, затем пути в едином порядке на Windows и Linux.
+  const keys = (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      resolve(entry.parentPath, entry.name)
+        .slice(resolve(dir).length + 1)
+        .replaceAll('\\', '/')
+    )
+    .sort((a, b) => Number(a.includes('/')) - Number(b.includes('/')) || (a < b ? -1 : a > b ? 1 : 0))
+  for (const key of keys) data[key] = await readFile(resolve(dir, key))
   await record(
     (mode === 'production' ? 'web' : mode) + '.zip',
     zipSync(data, { level: 8, mtime: new Date(2026, 0, 1) })
