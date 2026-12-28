@@ -87,6 +87,8 @@ jobs:
     steps:
       - name: Compare web files with XsenPlay
         id: preview
+        # The push is a build check. A dispatch must obtain a fresh, successful plan.
+        continue-on-error: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
           WEB_DIGEST: ${{ needs.build.outputs.digest }}
@@ -132,6 +134,11 @@ jobs:
           with open(env['GITHUB_STEP_SUMMARY'],'a') as f:
               print('### XsenPlay\nНа сайте **'+p['active']+'**. В исходниках **'+p['source_version']+'**.\n\n'+msg,file=f)
           print(msg)
+      - name: Report unavailable push preview
+        if: github.event_name == 'push' && steps.preview.outcome == 'failure'
+        run: |
+          echo '::warning::Version preview unavailable. A fresh plan is required when releasing.'
+          echo 'Сборка проверена. Сравнение с VPS недоступно. Повторите проверку в режиме rehearse.' >> "$GITHUB_STEP_SUMMARY"
 
   mark:
     name: Mark XsenPlay release
@@ -171,15 +178,34 @@ jobs:
           v=env['NEXT_VERSION']
           need(re.fullmatch(r'(?:0|[1-9][0-9]{0,5})(?:[.](?:0|[1-9][0-9]{0,5})){2}',v),'Invalid version')
           tag='xsenplay-v'+v
+          prefix='https://github.com/'+repo+'/actions/runs/'+env['GITHUB_RUN_ID']
           need(api('git/ref/heads/main')['object']['sha']==sha,'main changed')
           runs=api('actions/workflows/xsenplay.yml/runs?event=push&head_sha='+sha+'&per_page=100')['workflow_runs']
           need(any(x['head_branch']=='main' and x['conclusion']=='success' and x['head_sha']==sha for x in runs),
                'Wait for the successful main build')
-          prefix='https://github.com/'+repo+'/actions/runs/'+env['GITHUB_RUN_ID']+'/'
-          checks=api('commits/'+sha+'/check-runs?per_page=100')
-          need(checks['total_count']==len(checks['check_runs']) and all(
-               (str(c.get('details_url') or '')+'/').startswith(prefix) or c['conclusion'] in ('success','skipped','neutral')
-               for c in checks['check_runs']),'Other checks are incomplete or failed')
+          def required_checks():
+              # A retry may replace a failed release operation, never a game test or main build.
+              previous = api('actions/workflows/xsenplay.yml/runs?head_sha='+sha+'&per_page=100')['workflow_runs']
+              roots = 'https://github.com/'+repo+'/actions/runs/'
+              active = roots+env['GITHUB_RUN_ID']+'/'
+              retry = tuple(roots+str(x['id'])+'/' for x in previous
+                            if x['head_sha']==sha and x['event'] in ('workflow_dispatch','release')
+                            and x['status']=='completed' and x['actor']['id']==21234953)
+              checks = api('commits/'+sha+'/check-runs?per_page=100')
+              if checks['total_count']!=len(checks['check_runs']):
+                  raise SystemExit('Check list truncated')
+              result = []
+              for item in checks['check_runs']:
+                  url = str(item.get('details_url') or '')+'/'
+                  if url.startswith(active):
+                      continue
+                  if (url.startswith(retry) and item['status']=='completed' and
+                      item['name'] in ('XsenPlay version','Mark XsenPlay release','XsenPlay delivery')):
+                      continue
+                  result.append(item)
+              return result
+          need(all(c['conclusion'] in ('success','skipped','neutral') for c in required_checks()),
+               'Other checks are incomplete or failed')
           need(api('git/ref/heads/main')['object']['sha']==sha,'main changed')
           # Reserve the exact commit atomically. Never move a pre-existing tag.
           subprocess.run(['gh','api','--silent','--method','POST','repos/'+repo+'/git/refs',
@@ -248,6 +274,28 @@ jobs:
               return data if raw else json.loads(data)
           def digest(data):
               return hashlib.sha256(data).hexdigest()
+          def required_checks():
+              # A retry may replace a failed release operation, never a game test or main build.
+              previous = api('actions/workflows/xsenplay.yml/runs?head_sha='+sha+'&per_page=100')['workflow_runs']
+              roots = 'https://github.com/'+repo+'/actions/runs/'
+              active = roots+env['GITHUB_RUN_ID']+'/'
+              retry = tuple(roots+str(x['id'])+'/' for x in previous
+                            if x['head_sha']==sha and x['event'] in ('workflow_dispatch','release')
+                            and x['status']=='completed' and x['actor']['id']==21234953)
+              checks = api('commits/'+sha+'/check-runs?per_page=100')
+              if checks['total_count']!=len(checks['check_runs']):
+                  raise SystemExit('Check list truncated')
+              result = []
+              for item in checks['check_runs']:
+                  url = str(item.get('details_url') or '')+'/'
+                  if url.startswith(active):
+                      continue
+                  if (url.startswith(retry) and item['status']=='completed' and
+                      item['name'] in ('XsenPlay version','Mark XsenPlay release','XsenPlay delivery')):
+                      continue
+                  result.append(item)
+              return result
+
           def current():
               require(api("git/ref/heads/main")["object"]["sha"] == sha,"main has changed")
               if live:
@@ -265,10 +313,7 @@ jobs:
                   # Publishing a new tag can start the tag checks at the same time.
                   until=time.monotonic()+360
                   while True:
-                      checks = api("commits/"+sha+"/check-runs?per_page=100")
-                      require(len(checks["check_runs"])==checks["total_count"],"Check list truncated")
-                      jobs=[c for c in checks["check_runs"] if not (str(c.get("details_url") or "")+"/").startswith(
-                            "https://github.com/"+repo+"/actions/runs/"+run+"/")]
+                      jobs=required_checks()
                       if all(c["status"]=="completed" for c in jobs) or time.monotonic()>=until:
                           break
                       time.sleep(12)
