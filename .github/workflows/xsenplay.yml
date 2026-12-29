@@ -14,11 +14,11 @@ on:
         type: string
         required: false
       mode:
-        description: 'XsenPlay — rehearse для проверки, rehearse_backup для проверки резерва, publish для выпуска'
+        description: 'XsenPlay — проверка, полная сборка, проверка резерва или выпуск'
         type: choice
         default: rehearse
         required: false
-        options: [rehearse, rehearse_backup, publish]
+        options: [rehearse, rehearse_full, rehearse_backup, publish]
 
 permissions:
   contents: read
@@ -36,16 +36,25 @@ jobs:
       startsWith(github.ref, 'refs/tags/xsenplay-v') && !github.event.release.prerelease &&
       github.event.release.author.id == 21234953))
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       actions: read
       checks: read
       contents: read
+      id-token: write
+    outputs:
+      reused: ${{ steps.reuse.outputs.ready }}
+      digest: ${{ steps.reuse.outputs.digest }}
+      source: ${{ steps.reuse.outputs.source }}
+      retry: ${{ steps.preview.outputs.retry }}
+      plan: ${{ steps.preview.outputs.plan }}
+      changed: ${{ steps.preview.outputs.changed }}
+      version: ${{ steps.preview.outputs.version }}
     steps:
       - name: Verify the exact XsenPlay revision
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: python
+        shell: python3 {0}
         run: |
           # A branch can move between reviewing a rehearsal and dispatching the release.
           import json, os, re, subprocess
@@ -60,7 +69,7 @@ jobs:
               params = json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes()).get('inputs') or {}
               mode = params.get('mode', 'rehearse')
               approved = params.get('approved_sha', '')
-              if mode not in ('rehearse', 'rehearse_backup', 'publish'):
+              if mode not in ('rehearse', 'rehearse_full', 'rehearse_backup', 'publish'):
                   raise SystemExit('Unknown release mode')
               if (mode == 'publish' or approved) and approved != sha:
                   raise SystemExit('approved_sha must match the full SHA of this run. Rehearse the new main first.')
@@ -98,7 +107,7 @@ jobs:
           github.event_name != 'workflow_dispatch' || inputs.mode != 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: python
+        shell: python3 {0}
         run: |
           # Read only. No checkout, cancellation, check updates or remote scripts.
           import datetime as dt, json, os, subprocess, time
@@ -183,84 +192,127 @@ jobs:
               inspect(int(number))
           print('XsenPlay queue checked. No competing delivery found.')
 
-  build:
-    needs: queue
-    if: >-
-      !cancelled() &&
-      ((github.event_name != 'workflow_dispatch' && github.event_name != 'release') || needs.queue.result == 'success') &&
-      github.repository == 'yuliagrozovenko/neon-run' && !github.event.deleted && (github.event_name != 'release' || (startsWith(github.ref, 'refs/tags/xsenplay-v') && !github.event.release.prerelease && github.event.release.author.id == 21234953))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    outputs:
-      digest: ${{ steps.collect.outputs.digest }}
-      source: ${{ steps.collect.outputs.source }}
-    env:
-      XSP_MODE: ${{ inputs.mode }}
-      CI: 'true'
-      CHROMIUM: /usr/bin/google-chrome
-      NEW_TAG: ${{ github.event.created }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
-          persist-credentials: false
-      - name: Check revision and version
-        run: python3 -I -B .github/xsenplay/stage.py check
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - name: Test and rebuild native channels
-        shell: bash
+      - name: Verify the successful main artifact
+        id: reuse
+        if: >-
+          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+          github.actor_id == '21234953' && github.triggering_actor == 'Xsenus' &&
+          (inputs.mode == 'publish' || inputs.mode == 'rehearse')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python3 {0}
         run: |
-          set -euo pipefail
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run check:release
-          npm run verify
-          git diff --exit-code HEAD -- .github README.md package.json package-lock.json release/
-      - name: Validate and collect only client files
-        id: collect
-        run: python3 -I -B .github/xsenplay/stage.py collect --out "$RUNNER_TEMP/candidate"
-      - name: Keep a reviewable candidate
-        if: github.event_name != 'pull_request'
+          # Never check out or execute the producer's code with an OIDC token.
+          import hashlib, io, json, os, pathlib, re, subprocess, tempfile, zipfile
+
+          env = os.environ
+          repo, sha = env['GITHUB_REPOSITORY'], env['GITHUB_SHA']
+          game = 'neon'
+          web = ['site.zip', 'web.zip']
+          def require(ok, why):
+              if not ok:
+                  raise SystemExit(why)
+
+          def get(path, dest=None):
+              args = ['gh', 'api', '--method', 'GET', 'repos/'+repo+'/'+path]
+              if dest is None:
+                  return json.loads(subprocess.check_output(args, timeout=30))
+              subprocess.run(args, stdout=dest, timeout=150, check=True)
+
+          def digest(source):
+              with source:
+                  return hashlib.file_digest(source, 'sha256').hexdigest()
+
+          def select():
+              require(get('git/ref/heads/main')['object']['sha'] == sha, 'main changed')
+              rows = get('actions/workflows/xsenplay.yml/runs?event=push&branch=main&head_sha='+sha+'&per_page=1')['workflow_runs']
+              if not rows:
+                  return
+              src = rows[0]
+              require(src['repository']['full_name'] == src['head_repository']['full_name'] == repo
+                      and src['path'] == '.github/workflows/xsenplay.yml' and src['event'] == 'push'
+                      and src['head_branch'] == 'main' and src['head_sha'] == sha, 'Unexpected main run')
+              if src['status'] != 'completed' or src['conclusion'] != 'success':
+                  return
+              run, attempt = str(int(src['id'])), str(int(src['run_attempt']))
+              label = f'xsenplay-{game}-{sha}-{attempt}'
+              items = get('actions/runs/'+run+'/artifacts?per_page=100')
+              require(items['total_count'] == len(items['artifacts']), 'Truncated artifact list')
+              matches = [i for i in items['artifacts'] if i['name'] == label and not i['expired']]
+              if not matches:
+                  return
+              require(len(matches) == 1, 'Ambiguous main candidate')
+              a = matches[0]
+              require(str(a['workflow_run']['id']) == run and a['workflow_run']['head_sha'] == sha
+                      and 0 < a['size_in_bytes'] < 550*1024**2, 'Artifact identity')
+              with tempfile.TemporaryFile() as raw:
+                  get('actions/artifacts/'+str(int(a['id']))+'/zip', raw)
+                  require(raw.tell() == a['size_in_bytes'], 'Incomplete download')
+                  raw.seek(0)
+                  require('sha256:'+hashlib.file_digest(raw, 'sha256').hexdigest() == a['digest'], 'Artifact checksum')
+                  raw.seek(0)
+                  with zipfile.ZipFile(raw) as z:
+                      require(len(z.infolist()) <= 6 and z.getinfo('candidate.json').file_size < 16384, 'Invalid package')
+                      m = json.loads(z.read('candidate.json'))
+                      require(m['schema'] == 1 and m['repository'] == repo and m['game'] == game and m['commit'] == sha
+                              and m['event'] == 'push' and m['run'] == run and m['attempt'] == attempt
+                              and m['production'] is False and m['tag'] is None and 'publication' not in m
+                              and re.fullmatch(r'(?:0|[1-9][0-9]{0,5})(?:[.](?:0|[1-9][0-9]{0,5})){2}', m['version']),
+                              'Unexpected main candidate')
+                      require(sorted(z.namelist()) == sorted([*m['files'], 'candidate.json'])
+                              and set(m['files']) == {'site.zip', 'vk.zip', 'web.zip', 'yandex.zip'}, 'Unexpected channels')
+                      if m.get('server_compatible') is not True:
+                          print('No release-compatible server contract. Use the full workflow and its publication gate.')
+                          return
+                      for name, expected in m['files'].items():
+                          require(z.getinfo(name).file_size <= 100*1024**2 and digest(z.open(name)) == expected, 'Channel checksum')
+                      dest = pathlib.Path(env['RUNNER_TEMP'])/'reuse'
+                      dest.mkdir()
+                      rows = []
+                      for name in sorted(web):
+                          data = z.read(name)
+                          with zipfile.ZipFile(io.BytesIO(data)) as channel:
+                              files = [i for i in channel.infolist() if not i.is_dir()]
+                              names = {i.filename.casefold() for i in files}
+                              require(0 < len(files) == len(names) <= 2500 and 'index.html' in names
+                                      and sum(i.file_size for i in files) <= 100*1024**2, 'Invalid web package')
+                              for i in sorted(files, key=lambda i: i.filename):
+                                  rows.append([name, i.filename, digest(channel.open(i))])
+                          (dest/name).write_bytes(data)
+              web_hash = hashlib.sha256(json.dumps(rows, separators=(',',':')).encode()).hexdigest()
+              require(web_hash == m['web_digest'], 'Web digest mismatch')
+              # A new dispatch envelope binds unchanged client bytes to this delivery.
+              origin = dict(event='push', run=run, attempt=attempt, artifact=a['id'], digest=a['digest'])
+              envelope = dict(m, origin=origin, event=env['GITHUB_EVENT_NAME'], run=env['GITHUB_RUN_ID'],
+                              attempt=env['GITHUB_RUN_ATTEMPT'], files={k:m['files'][k] for k in web})
+              (dest/'candidate.json').write_text(json.dumps(envelope), 'utf8')
+              with open(env['GITHUB_OUTPUT'], 'a') as out:
+                  print('source='+m['version'], 'digest='+web_hash, 'ready=true', sep='\n', file=out)
+              print(f'Verified main {run}/{attempt} artifact {a["id"]} web {web_hash}')
+              with open(env['GITHUB_STEP_SUMMARY'], 'a') as out:
+                  print(f'[Проверенная сборка main](https://github.com/{repo}/actions/runs/{run}/attempts/{attempt}) · {web_hash}', file=out)
+              return True
+
+          if not select():
+              print('No reusable candidate for this commit. Running the full build.')
+      - name: Bind verified web files to this dispatch
+        if: steps.reuse.outputs.ready == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: xsenplay-neon-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/candidate/
+          path: ${{ runner.temp }}/reuse/
           retention-days: 7
           if-no-files-found: error
           compression-level: 0
-
-  plan:
-    name: XsenPlay version
-    needs: build
-    if: >-
-      !cancelled() && needs.build.result == 'success' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-      github.actor_id == '21234953' && github.triggering_actor == 'Xsenus'))
-    permissions:
-      contents: read
-      id-token: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 6
-    outputs:
-      retry: ${{ steps.preview.outputs.retry }}
-      plan: ${{ steps.preview.outputs.plan }}
-      changed: ${{ steps.preview.outputs.changed }}
-      version: ${{ steps.preview.outputs.version }}
-    steps: &plan_steps
-      - name: Compare web files with XsenPlay
+      - name: Compare verified web files with XsenPlay
         id: preview
-        # The push is a build check. A dispatch must obtain a fresh, successful plan.
-        continue-on-error: ${{ github.event_name == 'push' }}
+        if: steps.reuse.outputs.ready == 'true'
         env:
-          XSP_DRILL: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'rehearse_backup' }}
           GH_TOKEN: ${{ github.token }}
-          WEB_DIGEST: ${{ needs.build.outputs.digest }}
-          SOURCE_VERSION: ${{ needs.build.outputs.source }}
-        shell: python
-        run: |
+          WEB_DIGEST: ${{ steps.reuse.outputs.digest }}
+          SOURCE_VERSION: ${{ steps.reuse.outputs.source }}
+        shell: python3 {0}
+        run: &preview_web |
           # This job only reads metadata. No checkout, tag creation or installation.
           import hashlib, json, os, re, subprocess, urllib.parse, urllib.request
 
@@ -310,7 +362,7 @@ jobs:
                       if attempt < 2:
                           time.sleep(1 << attempt)
                           continue
-                      if initial and job in ('plan','plan_backup','delivery','delivery_backup'):
+                      if initial and job in ('queue','plan','plan_backup','delivery','delivery_backup'):
                           with open(env['GITHUB_OUTPUT'],'a') as f:
                               print('retry=true',file=f)
                           print('::warning::No XsenPlay request sent. Moving to a fresh GitHub runner.')
@@ -348,6 +400,85 @@ jobs:
           with open(env['GITHUB_STEP_SUMMARY'],'a') as f:
               print('### XsenPlay\nНа сайте **'+p['active']+'**. В исходниках **'+p['source_version']+'**.\n\n'+msg,file=f)
           print(msg)
+
+  build:
+    needs: queue
+    if: >-
+      !cancelled() && needs.queue.outputs.reused != 'true' &&
+      ((github.event_name != 'workflow_dispatch' && github.event_name != 'release') || needs.queue.result == 'success') &&
+      github.repository == 'yuliagrozovenko/neon-run' && !github.event.deleted && (github.event_name != 'release' || (startsWith(github.ref, 'refs/tags/xsenplay-v') && !github.event.release.prerelease && github.event.release.author.id == 21234953))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      digest: ${{ steps.collect.outputs.digest }}
+      source: ${{ steps.collect.outputs.source }}
+    env:
+      XSP_MODE: ${{ inputs.mode }}
+      CI: 'true'
+      CHROMIUM: /usr/bin/google-chrome
+      NEW_TAG: ${{ github.event.created }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          persist-credentials: false
+      - name: Check revision and version
+        run: python3 -I -B .github/xsenplay/stage.py check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test and rebuild native channels
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check:release
+          npm run verify
+          git diff --exit-code HEAD -- .github README.md package.json package-lock.json release/
+      - name: Validate and collect only client files
+        id: collect
+        run: python3 -I -B .github/xsenplay/stage.py collect --out "$RUNNER_TEMP/candidate"
+      - name: Keep a reviewable candidate
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: xsenplay-neon-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
+  plan:
+    name: XsenPlay version
+    needs: [queue, build]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '21234953' && github.triggering_actor == 'Xsenus'))
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      retry: ${{ steps.preview.outputs.retry }}
+      plan: ${{ steps.preview.outputs.plan }}
+      changed: ${{ steps.preview.outputs.changed }}
+      version: ${{ steps.preview.outputs.version }}
+    steps: &plan_steps
+      - name: Compare web files with XsenPlay
+        id: preview
+        # The push is a build check. A dispatch must obtain a fresh, successful plan.
+        continue-on-error: ${{ github.event_name == 'push' }}
+        env:
+          XSP_DRILL: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'rehearse_backup' }}
+          GH_TOKEN: ${{ github.token }}
+          WEB_DIGEST: ${{ needs.queue.outputs.digest || needs.build.outputs.digest }}
+          SOURCE_VERSION: ${{ needs.queue.outputs.source || needs.build.outputs.source }}
+        shell: python
+        run: *preview_web
       - name: Report unavailable push preview
         if: github.event_name == 'push' && steps.preview.outcome == 'failure'
         run: |
@@ -356,10 +487,11 @@ jobs:
 
   plan_backup:
     name: XsenPlay version (backup)
-    needs: [build, plan]
+    needs: [queue, build, plan]
     if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      needs.plan.outputs.retry == 'true'
+      !cancelled() &&
+      ((needs.queue.result == 'success' && needs.queue.outputs.retry == 'true') ||
+       (needs.plan.result == 'success' && needs.plan.outputs.retry == 'true'))
     permissions:
       contents: read
       id-token: write
@@ -374,7 +506,7 @@ jobs:
 
   plan_last:
     name: XsenPlay version (last)
-    needs: [build, plan_backup]
+    needs: [queue, build, plan_backup]
     if: >-
       !cancelled() && needs.plan_backup.result == 'success' &&
       needs.plan_backup.outputs.retry == 'true'
@@ -392,15 +524,17 @@ jobs:
 
   mark:
     name: Mark XsenPlay release
-    needs: [build, plan, plan_backup, plan_last]
+    needs: [queue, build, plan, plan_backup, plan_last]
     if: >-
-      !cancelled() && needs.build.result == 'success' &&
-      ((needs.plan.result == 'success' && needs.plan.outputs.plan != '') ||
+      !cancelled() && (needs.build.result == 'success' ||
+      (needs.queue.result == 'success' && needs.queue.outputs.reused == 'true' && needs.build.result == 'skipped')) &&
+      ((needs.queue.result == 'success' && needs.queue.outputs.plan != '') ||
+       (needs.plan.result == 'success' && needs.plan.outputs.plan != '') ||
        (needs.plan_backup.result == 'success' && needs.plan_backup.outputs.plan != '') ||
        (needs.plan_last.result == 'success' && needs.plan_last.outputs.plan != '')) &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       github.actor_id == '21234953' && github.triggering_actor == 'Xsenus' &&
-      inputs.mode == 'publish' && (needs.plan.outputs.changed || needs.plan_backup.outputs.changed || needs.plan_last.outputs.changed) == 'true'
+      inputs.mode == 'publish' && (needs.queue.outputs.changed || needs.plan.outputs.changed || needs.plan_backup.outputs.changed || needs.plan_last.outputs.changed) == 'true'
     permissions:
       contents: write
       checks: read
@@ -418,7 +552,7 @@ jobs:
         id: mark
         env:
           GH_TOKEN: ${{ github.token }}
-          NEXT_VERSION: ${{ (needs.plan.outputs.version || needs.plan_backup.outputs.version || needs.plan_last.outputs.version) }}
+          NEXT_VERSION: ${{ (needs.queue.outputs.version || needs.plan.outputs.version || needs.plan_backup.outputs.version || needs.plan_last.outputs.version) }}
         shell: python
         run: |
           # This is the only contents:write job. It never checks out a repo or executes an artifact.
@@ -490,15 +624,17 @@ jobs:
 
   delivery:
     name: XsenPlay delivery
-    needs: [build, plan, plan_backup, plan_last, mark]
+    needs: [queue, build, plan, plan_backup, plan_last, mark]
     if: >-
-      !cancelled() && needs.build.result == 'success' &&
+      !cancelled() && (needs.build.result == 'success' ||
+      (needs.queue.result == 'success' && needs.queue.outputs.reused == 'true' && needs.build.result == 'skipped')) &&
       github.actor_id == '21234953' && github.triggering_actor == 'Xsenus' &&
       ((github.event_name == 'release' && github.event.action == 'published' &&
       github.event.release.author.id == 21234953 && !github.event.release.prerelease &&
       startsWith(github.ref, 'refs/tags/xsenplay-v')) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      ((needs.plan.result == 'success' && needs.plan.outputs.plan != '') ||
+      ((needs.queue.result == 'success' && needs.queue.outputs.plan != '') ||
+       (needs.plan.result == 'success' && needs.plan.outputs.plan != '') ||
        (needs.plan_backup.result == 'success' && needs.plan_backup.outputs.plan != '') ||
        (needs.plan_last.result == 'success' && needs.plan_last.outputs.plan != '')) &&
       (inputs.mode != 'publish' || needs.mark.result == 'success')))
@@ -522,7 +658,7 @@ jobs:
           XSP_DRILL: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'rehearse_backup' }}
           GH_TOKEN: ${{ github.token }}
           XSP_GAME: neon
-          XSP_PLAN: ${{ (needs.plan.outputs.plan || needs.plan_backup.outputs.plan || needs.plan_last.outputs.plan) }}
+          XSP_PLAN: ${{ (needs.queue.outputs.plan || needs.plan.outputs.plan || needs.plan_backup.outputs.plan || needs.plan_last.outputs.plan) }}
           XSP_RELEASE: ${{ needs.mark.outputs.release_id }}
         shell: python
         run: |
@@ -748,7 +884,7 @@ jobs:
 
   delivery_backup:
     name: XsenPlay delivery (backup)
-    needs: [build, plan, plan_backup, plan_last, mark, delivery]
+    needs: [queue, build, plan, plan_backup, plan_last, mark, delivery]
     if: >-
       !cancelled() && needs.delivery.result == 'success' &&
       needs.delivery.outputs.retry == 'true'
@@ -768,7 +904,7 @@ jobs:
 
   delivery_last:
     name: XsenPlay delivery (last)
-    needs: [build, plan, plan_backup, plan_last, mark, delivery_backup]
+    needs: [queue, build, plan, plan_backup, plan_last, mark, delivery_backup]
     if: >-
       !cancelled() && needs.delivery_backup.result == 'success' &&
       needs.delivery_backup.outputs.retry == 'true'
