@@ -40,6 +40,10 @@ jobs:
     steps:
       - &check_queue
         name: Check XsenPlay queue
+        # A concurrent rehearsal must not veto delivery once mark has published the tag.
+        if: >-
+          github.job == 'queue' || github.job == 'mark' ||
+          github.event_name != 'workflow_dispatch' || inputs.mode != 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
@@ -482,6 +486,11 @@ jobs:
               retry = tuple(roots+str(x['id'])+'/' for x in previous
                             if x['head_sha']==sha and x['event'] in ('workflow_dispatch','release')
                             and x['status']=='completed' and x['actor']['id']==21234953)
+              # After mark, only a newer dispatch's pending preflight can be unrelated.
+              # Keep game checks, main builds and every other check mandatory.
+              later = tuple(roots+str(x['id'])+'/' for x in previous
+                            if auto and x['head_sha']==sha and x['event']=='workflow_dispatch'
+                            and x['id']>int(env['GITHUB_RUN_ID']) and x['actor']['id']==21234953)
               checks = api('commits/'+sha+'/check-runs?per_page=100')
               if checks['total_count']!=len(checks['check_runs']):
                   raise SystemExit('Check list truncated')
@@ -489,6 +498,10 @@ jobs:
               for item in checks['check_runs']:
                   url = str(item.get('details_url') or '')+'/'
                   if url.startswith(active):
+                      continue
+                  if (url.startswith(later) and item['name']=='XsenPlay queue' and
+                      item['status'] in ('queued','in_progress','pending','requested') and
+                      (item.get('app') or {}).get('slug')=='github-actions'):
                       continue
                   if (url.startswith(retry) and item['status']=='completed' and
                       item['name'] in ('XsenPlay queue','XsenPlay version','Mark XsenPlay release','XsenPlay delivery',
