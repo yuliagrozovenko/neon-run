@@ -9,6 +9,10 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      approved_sha:
+        description: 'Полный SHA из успешной репетиции на main. Обязателен для publish.'
+        type: string
+        required: false
       mode:
         description: 'XsenPlay — rehearse для проверки, rehearse_backup для проверки резерва, publish для выпуска'
         type: choice
@@ -38,6 +42,54 @@ jobs:
       checks: read
       contents: read
     steps:
+      - name: Verify the exact XsenPlay revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          # A branch can move between reviewing a rehearsal and dispatching the release.
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          env = os.environ
+          sha = env['GITHUB_SHA']
+          repo = env['GITHUB_REPOSITORY']
+          if not re.fullmatch('[0-9a-f]{40}', sha):
+              raise SystemExit('Expected a full commit SHA')
+          if env['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
+              params = json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes()).get('inputs') or {}
+              mode = params.get('mode', 'rehearse')
+              approved = params.get('approved_sha', '')
+              if mode not in ('rehearse', 'rehearse_backup', 'publish'):
+                  raise SystemExit('Unknown release mode')
+              if (mode == 'publish' or approved) and approved != sha:
+                  raise SystemExit('approved_sha must match the full SHA of this run. Rehearse the new main first.')
+              if mode != 'publish':
+                  print('Rehearsing', sha)
+                  raise SystemExit(0)
+              if env['GITHUB_REF'] != 'refs/heads/main':
+                  raise SystemExit('Only main can be published')
+
+          # A published release is pinned by its tag. It also needs a matching VPS rehearsal.
+          def read(path):
+              return json.loads(subprocess.check_output(
+                  ['gh', 'api', 'repos/'+repo+'/actions/'+path], timeout=20))
+
+          query = 'workflows/xsenplay.yml/runs?event=workflow_dispatch&branch=main&status=success&head_sha='+sha+'&per_page=100'
+          for run in read(query)['workflow_runs']:
+              if not (run['head_sha'] == sha and run['head_branch'] == 'main' and
+                      run['event'] == 'workflow_dispatch' and run['conclusion'] == 'success' and
+                      run['actor']['id'] == 21234953 and str(run['id']) != env['GITHUB_RUN_ID']):
+                  continue
+              jobs = read('runs/'+str(run['id'])+'/jobs?filter=latest&per_page=100')['jobs']
+              if any(job['head_sha'] == sha and job['conclusion'] == 'success' and
+                     job['name'] in ('XsenPlay delivery', 'XsenPlay delivery (backup)', 'XsenPlay delivery (last)') and
+                     any(step['name'] == 'Record verified XsenPlay rehearsal' and step['conclusion'] == 'success'
+                         for step in job['steps']) for job in jobs):
+                  print('Verified XsenPlay rehearsal', run['id'], sha)
+                  break
+          else:
+              raise SystemExit('Run a successful XsenPlay rehearsal on main for this exact commit first.')
       - &check_queue
         name: Check XsenPlay queue
         # A concurrent rehearsal must not veto delivery once mark has published the tag.
@@ -381,6 +433,7 @@ jobs:
           need(env['GITHUB_ACTOR_ID']=='21234953' and env['GITHUB_TRIGGERING_ACTOR']=='Xsenus'
                and env['GITHUB_EVENT_NAME']=='workflow_dispatch' and env['GITHUB_REF']=='refs/heads/main'
                and event['inputs']['mode']=='publish','Only the publisher can release main')
+          need(event['inputs'].get('approved_sha') == sha, 'Unapproved release SHA')
           v=env['NEXT_VERSION']
           need(re.fullmatch(r'(?:0|[1-9][0-9]{0,5})(?:[.](?:0|[1-9][0-9]{0,5})){2}',v),'Invalid version')
           tag='xsenplay-v'+v
@@ -621,6 +674,7 @@ jobs:
 
           tag=("xsenplay-v"+plan["version"]) if auto else (ref.removeprefix("refs/tags/") if manual else None)
           if auto:
+              require(event['inputs'].get('approved_sha') == sha, 'Unapproved delivery SHA')
               require(plan["changed"] is True and re.fullmatch(r"xsenplay-v[0-9]+[.][0-9]+[.][0-9]+",tag), "Invalid publication plan")
           require(env["GITHUB_ACTOR_ID"]=="21234953" and env["GITHUB_TRIGGERING_ACTOR"].lower()=="xsenus",
                   "Publisher mismatch")
@@ -686,6 +740,11 @@ jobs:
           else:
               require(status["phase"]=="rehearsed","Rehearsal did not finish")
               print("No public release was changed.")
+              with open(env["GITHUB_OUTPUT"],"a") as f:
+                  print("rehearsed=true",file=f)
+      - name: Record verified XsenPlay rehearsal
+        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'publish' && steps.handoff.outputs.rehearsed == 'true'
+        run: echo "Verified XsenPlay rehearsal for \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
 
   delivery_backup:
     name: XsenPlay delivery (backup)
