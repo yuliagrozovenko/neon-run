@@ -550,6 +550,12 @@ export async function session(options) {
     )
     if (focus) modal.querySelector('[data-act=' + focus + ']')?.focus()
   }
+  // Не снимаем паузу SDK, меню или рекламы при возврате из истории.
+  window.addEventListener('pagehide', () => hold('page', true))
+  window.addEventListener('pageshow', () => {
+    hold('visibility', document.hidden)
+    hold('page', false)
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) resultSound = false
     if (document.hidden && active && !options.immediate) menu()
@@ -568,7 +574,6 @@ export async function session(options) {
   }
   document.addEventListener('pointerdown', audioUnlock, true)
   document.addEventListener('click', audioUnlock, true)
-  window.addEventListener('pagehide', () => audio.sync('off', api.data))
   addEventListener('keydown', (e) => {
     audioUnlock(e)
     // Первое нажатие Escape открывает меню. Без отмены штатного действия
