@@ -20,12 +20,109 @@ permissions:
   contents: read
 
 concurrency:
-  group: xsenplay-candidate-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+  group: xsenplay-candidate-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'release') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'release' && github.ref_type != 'tag' }}
 
 jobs:
+  queue:
+    name: XsenPlay queue
+    if: >-
+      github.repository == 'yuliagrozovenko/neon-run' &&
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' &&
+      startsWith(github.ref, 'refs/tags/xsenplay-v') && !github.event.release.prerelease &&
+      github.event.release.author.id == 21234953))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    steps:
+      - &check_queue
+        name: Check XsenPlay queue
+        # A concurrent rehearsal must not veto delivery once mark has published the tag.
+        if: >-
+          github.job == 'queue' || github.job == 'mark' ||
+          github.event_name != 'workflow_dispatch' || inputs.mode != 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          # Read only. No checkout, cancellation, check updates or remote scripts.
+          import datetime as dt, json, os, subprocess, time
+
+          repo = os.environ['GITHUB_REPOSITORY']
+          current = int(os.environ['GITHUB_RUN_ID'])
+          workflow = 'actions/workflows/xsenplay.yml/runs'
+          def read(path):
+              return json.loads(subprocess.check_output(
+                  ['gh','api','--method','GET','repos/'+repo+'/'+path], timeout=20))
+
+          def active_runs():
+              # Query active states across commits, including old entries beyond the first history page.
+              for state in ('requested','queued','pending','waiting','in_progress'):
+                  page = read(workflow+'?status='+state+'&per_page=100')
+                  rows = page['workflow_runs']
+                  if len(rows) != page['total_count']:
+                      raise SystemExit('Incomplete XsenPlay queue. Check Actions and retry.')
+                  for row in rows:
+                      if row['id'] != current and row['event'] in ('workflow_dispatch','release'):
+                          yield row['id']
+
+          def dormant(run, number):
+              # A frozen first dispatch can have a list entry but no scheduler job.
+              if not (run['id']==number and run['repository']['full_name']==repo and
+                      run['path']=='.github/workflows/xsenplay.yml' and run['event']=='workflow_dispatch' and
+                      run['head_branch']=='main' and run['run_attempt']==1 and
+                      run['actor']['id']==run['triggering_actor']['id']==21234953 and
+                      run['status']=='queued' and run['conclusion'] is None and
+                      run['created_at']==run['updated_at']):
+                  return False
+              created = dt.datetime.fromisoformat(run['created_at'].replace('Z','+00:00'))
+              return dt.datetime.now(dt.timezone.utc)-created >= dt.timedelta(minutes=15)
+
+          def empty(run, path):
+              jobs = read(path+'/jobs?filter=all&per_page=1')
+              suite = read('check-suites/'+str(int(run['check_suite_id'])))
+              artifacts = read(path+'/artifacts?per_page=1')
+              return (jobs['total_count']==0 and jobs['jobs']==[] and
+                      suite['id']==run['check_suite_id'] and suite['head_sha']==run['head_sha'] and
+                      suite['status']=='queued' and suite['conclusion'] is None and suite['latest_check_runs_count']==0 and
+                      artifacts['total_count']==0 and artifacts['artifacts']==[] and
+                      read(path+'/pending_deployments')==[])
+
+          def inspect(number):
+              path = 'actions/runs/'+str(number)
+              first = read(path)
+              # A later launch may be declining this run in its own gate. Never waive its checks.
+              if number > current and first['status'] in ('requested','queued','in_progress'):
+                  time.sleep(10)
+                  first = read(path)
+              if first['status']=='completed':
+                  return
+              if dormant(first,number) and empty(first,path):
+                  time.sleep(2)
+                  again = read(path)
+                  if (dormant(again,number) and again['check_suite_id']==first['check_suite_id']
+                          and again['head_sha']==first['head_sha'] and again['updated_at']==first['updated_at']
+                          and empty(again,path)):
+                      note = f'Empty queued run {number}: unchanged for at least 15 minutes, no jobs or checks. Left untouched.'
+                      print('::warning::'+note)
+                      with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+                          print(note,file=out)
+                      return
+              raise SystemExit(f'Another XsenPlay run needs attention: https://github.com/{repo}/actions/runs/{number}')
+
+          for number in sorted(set(active_runs())):
+              inspect(int(number))
+          print('XsenPlay queue checked. No competing delivery found.')
+
   build:
-    if: github.repository == 'yuliagrozovenko/neon-run' && !github.event.deleted && (github.event_name != 'release' || (startsWith(github.ref, 'refs/tags/xsenplay-v') && !github.event.release.prerelease && github.event.release.author.id == 21234953))
+    needs: queue
+    if: >-
+      !cancelled() &&
+      ((github.event_name != 'workflow_dispatch' && github.event_name != 'release') || needs.queue.result == 'success') &&
+      github.repository == 'yuliagrozovenko/neon-run' && !github.event.deleted && (github.event_name != 'release' || (startsWith(github.ref, 'refs/tags/xsenplay-v') && !github.event.release.prerelease && github.event.release.author.id == 21234953))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -72,6 +169,7 @@ jobs:
     name: XsenPlay version
     needs: build
     if: >-
+      !cancelled() && needs.build.result == 'success' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
       github.actor_id == '21234953' && github.triggering_actor == 'Xsenus'))
@@ -241,11 +339,15 @@ jobs:
       contents: write
       checks: read
       actions: read
+    concurrency:
+      group: xsenplay-site-write
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     outputs:
       release_id: ${{ steps.mark.outputs.release_id }}
     steps:
+      - *check_queue
       - name: Reserve the version and publish its GitHub Release
         id: mark
         env:
@@ -290,7 +392,7 @@ jobs:
                   if url.startswith(active):
                       continue
                   if (url.startswith(retry) and item['status']=='completed' and
-                      item['name'] in ('XsenPlay version','Mark XsenPlay release','XsenPlay delivery',
+                      item['name'] in ('XsenPlay queue','XsenPlay version','Mark XsenPlay release','XsenPlay delivery',
                                             'XsenPlay version (backup)','XsenPlay version (last)',
                                             'XsenPlay delivery (backup)','XsenPlay delivery (last)')):
                       continue
@@ -331,11 +433,15 @@ jobs:
       actions: read
       checks: read
       id-token: write
+    concurrency:
+      group: xsenplay-site-write
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       retry: ${{ steps.handoff.outputs.retry }}
     steps: &delivery_steps
+      - *check_queue
       - name: Hand off the verified web channels without a checkout
         id: handoff
         env:
@@ -380,6 +486,11 @@ jobs:
               retry = tuple(roots+str(x['id'])+'/' for x in previous
                             if x['head_sha']==sha and x['event'] in ('workflow_dispatch','release')
                             and x['status']=='completed' and x['actor']['id']==21234953)
+              # After mark, only a newer dispatch's pending preflight can be unrelated.
+              # Keep game checks, main builds and every other check mandatory.
+              later = tuple(roots+str(x['id'])+'/' for x in previous
+                            if auto and x['head_sha']==sha and x['event']=='workflow_dispatch'
+                            and x['id']>int(env['GITHUB_RUN_ID']) and x['actor']['id']==21234953)
               checks = api('commits/'+sha+'/check-runs?per_page=100')
               if checks['total_count']!=len(checks['check_runs']):
                   raise SystemExit('Check list truncated')
@@ -388,8 +499,12 @@ jobs:
                   url = str(item.get('details_url') or '')+'/'
                   if url.startswith(active):
                       continue
+                  if (url.startswith(later) and item['name']=='XsenPlay queue' and
+                      item['status'] in ('queued','in_progress','pending','requested') and
+                      (item.get('app') or {}).get('slug')=='github-actions'):
+                      continue
                   if (url.startswith(retry) and item['status']=='completed' and
-                      item['name'] in ('XsenPlay version','Mark XsenPlay release','XsenPlay delivery',
+                      item['name'] in ('XsenPlay queue','XsenPlay version','Mark XsenPlay release','XsenPlay delivery',
                                             'XsenPlay version (backup)','XsenPlay version (last)',
                                             'XsenPlay delivery (backup)','XsenPlay delivery (last)')):
                       continue
@@ -564,6 +679,9 @@ jobs:
       actions: read
       checks: read
       id-token: write
+    concurrency:
+      group: xsenplay-site-write
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -581,6 +699,9 @@ jobs:
       actions: read
       checks: read
       id-token: write
+    concurrency:
+      group: xsenplay-site-write
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
