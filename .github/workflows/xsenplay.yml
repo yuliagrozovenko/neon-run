@@ -67,6 +67,8 @@ jobs:
               raise SystemExit('Expected a full commit SHA')
           if env['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
               params = json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes()).get('inputs') or {}
+              if not ((env['GITHUB_ACTOR_ID'], env['GITHUB_ACTOR']) in (('21234953', 'Xsenus'), ('251302129', 'yuliagrozovenko')) and env['GITHUB_TRIGGERING_ACTOR']==env['GITHUB_ACTOR']):
+                  raise SystemExit('This workflow requires an authorized XsenPlay publisher')
               mode = params.get('mode', 'rehearse')
               approved = params.get('approved_sha', '')
               if mode not in ('rehearse', 'rehearse_full', 'rehearse_backup', 'publish'):
@@ -88,7 +90,8 @@ jobs:
           for run in read(query)['workflow_runs']:
               if not (run['head_sha'] == sha and run['head_branch'] == 'main' and
                       run['event'] == 'workflow_dispatch' and run['conclusion'] == 'success' and
-                      run['actor']['id'] == 21234953 and str(run['id']) != env['GITHUB_RUN_ID']):
+                      run['actor']['id'] == run['triggering_actor']['id'] == int(env['GITHUB_ACTOR_ID']) and
+                      run['actor']['id'] in (21234953, 251302129) and str(run['id']) != env['GITHUB_RUN_ID']):
                   continue
               jobs = read('runs/'+str(run['id'])+'/jobs?filter=latest&per_page=100')['jobs']
               if any(job['head_sha'] == sha and job['conclusion'] == 'success' and
@@ -144,7 +147,7 @@ jobs:
               if not (run['id']==number and run['repository']['full_name']==repo and
                       run['path']=='.github/workflows/xsenplay.yml' and run['event']=='workflow_dispatch' and
                       isinstance(run['head_branch'],str) and run['head_branch'] and run['run_attempt']==1 and
-                      run['actor']['id']==run['triggering_actor']['id']==21234953 and
+                      run['actor']['id']==run['triggering_actor']['id'] and run['actor']['id'] in (21234953,251302129) and
                       run['status']=='queued' and run['conclusion'] is None and
                       run['created_at']==run['updated_at']):
                   return False
@@ -196,7 +199,7 @@ jobs:
         id: reuse
         if: >-
           github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-          github.actor_id == '21234953' && github.triggering_actor == 'Xsenus' &&
+          ((github.actor_id == '21234953' && github.actor == 'Xsenus' && github.triggering_actor == 'Xsenus') || (github.event_name == 'workflow_dispatch' && github.actor_id == '251302129' && github.actor == 'yuliagrozovenko' && github.triggering_actor == 'yuliagrozovenko')) &&
           (inputs.mode == 'publish' || inputs.mode == 'rehearse')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -456,7 +459,7 @@ jobs:
       !cancelled() && needs.build.result == 'success' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-      github.actor_id == '21234953' && github.triggering_actor == 'Xsenus'))
+      ((github.actor_id == '21234953' && github.actor == 'Xsenus' && github.triggering_actor == 'Xsenus') || (github.event_name == 'workflow_dispatch' && github.actor_id == '251302129' && github.actor == 'yuliagrozovenko' && github.triggering_actor == 'yuliagrozovenko'))))
     permissions:
       contents: read
       id-token: write
@@ -533,7 +536,7 @@ jobs:
        (needs.plan_backup.result == 'success' && needs.plan_backup.outputs.plan != '') ||
        (needs.plan_last.result == 'success' && needs.plan_last.outputs.plan != '')) &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      github.actor_id == '21234953' && github.triggering_actor == 'Xsenus' &&
+      ((github.actor_id == '21234953' && github.actor == 'Xsenus' && github.triggering_actor == 'Xsenus') || (github.event_name == 'workflow_dispatch' && github.actor_id == '251302129' && github.actor == 'yuliagrozovenko' && github.triggering_actor == 'yuliagrozovenko')) &&
       inputs.mode == 'publish' && (needs.queue.outputs.changed || needs.plan.outputs.changed || needs.plan_backup.outputs.changed || needs.plan_last.outputs.changed) == 'true'
     permissions:
       contents: write
@@ -564,7 +567,7 @@ jobs:
           def need(ok,reason):
               if not ok: raise SystemExit(reason)
           event=json.load(open(env['GITHUB_EVENT_PATH']))
-          need(env['GITHUB_ACTOR_ID']=='21234953' and env['GITHUB_TRIGGERING_ACTOR']=='Xsenus'
+          need((env['GITHUB_ACTOR_ID'], env['GITHUB_ACTOR']) in (('21234953', 'Xsenus'), ('251302129', 'yuliagrozovenko')) and env['GITHUB_TRIGGERING_ACTOR']==env['GITHUB_ACTOR']
                and env['GITHUB_EVENT_NAME']=='workflow_dispatch' and env['GITHUB_REF']=='refs/heads/main'
                and event['inputs']['mode']=='publish','Only the publisher can release main')
           need(event['inputs'].get('approved_sha') == sha, 'Unapproved release SHA')
@@ -583,7 +586,7 @@ jobs:
               active = roots+env['GITHUB_RUN_ID']+'/'
               retry = tuple(roots+str(x['id'])+'/' for x in previous
                             if x['head_sha']==sha and x['event'] in ('workflow_dispatch','release')
-                            and x['status']=='completed' and x['actor']['id']==21234953)
+                            and x['status']=='completed' and x['actor']['id'] in (21234953,251302129) and x['triggering_actor']['id']==x['actor']['id'])
               # Each dispatch owns its queue verdict. A competing preflight can fail
               # while its workflow still appears in progress. Never waive a build or test.
               gates = tuple(roots+str(x['id'])+'/' for x in previous
@@ -628,7 +631,7 @@ jobs:
     if: >-
       !cancelled() && (needs.build.result == 'success' ||
       (needs.queue.result == 'success' && needs.queue.outputs.reused == 'true' && needs.build.result == 'skipped')) &&
-      github.actor_id == '21234953' && github.triggering_actor == 'Xsenus' &&
+      ((github.actor_id == '21234953' && github.actor == 'Xsenus' && github.triggering_actor == 'Xsenus') || (github.event_name == 'workflow_dispatch' && github.actor_id == '251302129' && github.actor == 'yuliagrozovenko' && github.triggering_actor == 'yuliagrozovenko')) &&
       ((github.event_name == 'release' && github.event.action == 'published' &&
       github.event.release.author.id == 21234953 && !github.event.release.prerelease &&
       startsWith(github.ref, 'refs/tags/xsenplay-v')) ||
@@ -695,7 +698,7 @@ jobs:
               active = roots+env['GITHUB_RUN_ID']+'/'
               retry = tuple(roots+str(x['id'])+'/' for x in previous
                             if x['head_sha']==sha and x['event'] in ('workflow_dispatch','release')
-                            and x['status']=='completed' and x['actor']['id']==21234953)
+                            and x['status']=='completed' and x['actor']['id'] in (21234953,251302129) and x['triggering_actor']['id']==x['actor']['id'])
               # Each dispatch owns its queue verdict. A competing preflight can fail
               # while its workflow still appears in progress. Never waive a build or test.
               gates = tuple(roots+str(x['id'])+'/' for x in previous
@@ -812,7 +815,7 @@ jobs:
           if auto:
               require(event['inputs'].get('approved_sha') == sha, 'Unapproved delivery SHA')
               require(plan["changed"] is True and re.fullmatch(r"xsenplay-v[0-9]+[.][0-9]+[.][0-9]+",tag), "Invalid publication plan")
-          require(env["GITHUB_ACTOR_ID"]=="21234953" and env["GITHUB_TRIGGERING_ACTOR"].lower()=="xsenus",
+          require((env['GITHUB_ACTOR_ID'], env['GITHUB_ACTOR']) in (('21234953', 'Xsenus'), ('251302129', 'yuliagrozovenko')) and env['GITHUB_TRIGGERING_ACTOR']==env['GITHUB_ACTOR'],
                   "Publisher mismatch")
           require((manual and event["action"]=="published" and re.fullmatch(r"xsenplay-v\d+\.\d+\.\d+",tag))
                   or (not manual and ref=="refs/heads/main" and env["GITHUB_EVENT_NAME"]=="workflow_dispatch"),
