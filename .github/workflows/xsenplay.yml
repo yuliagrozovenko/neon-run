@@ -60,11 +60,20 @@ jobs:
 
           def active_runs():
               # Query active states across commits, including old entries beyond the first history page.
+              retries = iter((3, 8, 15))
               for state in ('requested','queued','pending','waiting','in_progress'):
-                  page = read(workflow+'?status='+state+'&per_page=100')
-                  rows = page['workflow_runs']
-                  if len(rows) != page['total_count']:
-                      raise SystemExit('Incomplete XsenPlay queue. Check Actions and retry.')
+                  # GitHub can update the count and the list at different times during startup.
+                  while True:
+                      page = read(workflow+'?status='+state+'&per_page=100')
+                      rows = page['workflow_runs']
+                      count = page['total_count']
+                      if isinstance(rows,list) and type(count) is int and len(rows)==count:
+                          break
+                      print(f'Queue {state}: expected {count!r} runs, got {len(rows)}. Snapshot incomplete.', flush=True)
+                      delay = next(retries, None)
+                      if delay is None:
+                          raise SystemExit('Incomplete XsenPlay queue. Check Actions and retry.')
+                      time.sleep(delay)
                   for row in rows:
                       if row['id'] != current and row['event'] in ('workflow_dispatch','release'):
                           yield row['id']
@@ -73,7 +82,7 @@ jobs:
               # A frozen first dispatch can have a list entry but no scheduler job.
               if not (run['id']==number and run['repository']['full_name']==repo and
                       run['path']=='.github/workflows/xsenplay.yml' and run['event']=='workflow_dispatch' and
-                      run['head_branch']=='main' and run['run_attempt']==1 and
+                      isinstance(run['head_branch'],str) and run['head_branch'] and run['run_attempt']==1 and
                       run['actor']['id']==run['triggering_actor']['id']==21234953 and
                       run['status']=='queued' and run['conclusion'] is None and
                       run['created_at']==run['updated_at']):
@@ -95,16 +104,21 @@ jobs:
               path = 'actions/runs/'+str(number)
               first = read(path)
               # A later launch may be declining this run in its own gate. Never waive its checks.
-              if number > current and first['status'] in ('requested','queued','in_progress'):
-                  time.sleep(10)
-                  first = read(path)
+              if number > current:
+                  # Allow the later preflight its whole snapshot retry budget (26s) plus API time.
+                  for _ in range(12):
+                      if first['status'] not in ('requested','queued','in_progress'):
+                          break
+                      time.sleep(5)
+                      first = read(path)
               if first['status']=='completed':
                   return
               if dormant(first,number) and empty(first,path):
                   time.sleep(2)
                   again = read(path)
                   if (dormant(again,number) and again['check_suite_id']==first['check_suite_id']
-                          and again['head_sha']==first['head_sha'] and again['updated_at']==first['updated_at']
+                          and again['head_sha']==first['head_sha'] and again['head_branch']==first['head_branch']
+                          and again['updated_at']==first['updated_at']
                           and empty(again,path)):
                       note = f'Empty queued run {number}: unchanged for at least 15 minutes, no jobs or checks. Left untouched.'
                       print('::warning::'+note)
