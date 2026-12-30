@@ -134,15 +134,20 @@ jobs:
               if src == '/xplay/sync.js':
                   require(key != 'copper' and 'defer' in menu, 'legacy loader')
                   # Supported by the rollback bridge for pre-versioned game trees.
-                  shared = mapping(body, b'client').get(key)
-                  if key in {'guardians', 'isles', 'kotogarden', 'neon', 'sunrift'}:
-                      require(shared, 'missing shared client')
+                  paired = menu.get('data-account-entry')
                   entries = [menu.get('data-entry')]
-                  if key == 'kotogarden' or 'data-account-entry' in menu:
-                      entries.append(menu.get('data-account-entry'))
+                  if paired or key == 'kotogarden':
+                      entries.append(paired)
+                  shared = None if paired else mapping(body, b'client').get(key)
+                  if not paired and key in {'guardians', 'isles', 'neon', 'sunrift'}:
+                      require(shared, 'missing shared client')
                   if shared:
                       require(shared.startswith('/xplay/' + key + '/assets/'), 'shared client path')
                       entries.append(shared)
+                  if b'const appearanceMap=' in body:
+                      look = mapping(body, b'appearanceMap').get(key)
+                      if look and look['original'] == (paired or shared or entries[0]):
+                          entries.append(look['target'])
                   return src, entries
               sri = base64.b64encode(hashlib.sha256(body).digest()).decode()
               require(menu.get('integrity') == 'sha256-' + sri, 'menu integrity')
@@ -185,7 +190,9 @@ jobs:
                   loaded = 1 if src == '/xplay/sync.js' or key == 'copper' else 2
               else:
                   for name in ('core', key):
-                      require(any('/' + name + '-' in path for path in scripts), 'missing ' + name)
+                      require(any(re.fullmatch(r'/assets/[\w-]+/' + name + r'-[\w-]+\.js', s['src'])
+                                  and (s.get('type') or '').lower() in ('', 'module', 'text/javascript', 'application/javascript')
+                                  and 'nomodule' not in s for s in page.scripts), 'missing ' + name)
               for path in scripts:
                   fetch(asset(url, path, 'js'), 'js')
               for path in page.styles:
