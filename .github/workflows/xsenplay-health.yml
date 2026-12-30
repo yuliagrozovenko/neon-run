@@ -87,6 +87,9 @@ jobs:
                           break
                       data.extend(block)
                   size = response.getheader('Content-Length')
+                  if not data and size is None and not response.chunked:
+                      # A close during headers can look like an unframed empty response.
+                      raise http.client.IncompleteRead(b'')
                   if size is not None and len(data) < int(size) <= limit:
                       raise http.client.IncompleteRead(b'', int(size) - len(data))
                   require(0 < len(data) <= limit and data.strip(), kind + ' size')
@@ -218,10 +221,20 @@ jobs:
                   return exc.code in (408, 429, 502, 503, 504)
               if isinstance(exc, urllib.error.URLError):
                   exc = exc.reason
+              if isinstance(exc, http.client.BadStatusLine):
+                  # EOF even before the complete status code. A full malformed line is final.
+                  line = exc.line
+                  return (isinstance(exc, http.client.RemoteDisconnected)
+                          or 'HTTP/1.1 '.startswith(line) or 'HTTP/1.0 '.startswith(line)
+                          or re.fullmatch(r'HTTP/1\.[01] [0-9]{1,2}', line) is not None)
+              if isinstance(exc, http.client.IncompleteRead):
+                  # http.client also wraps invalid hexadecimal chunk sizes in IncompleteRead.
+                  # Only a missing chunk-size line (EOF) is transient in that case.
+                  cause = exc.__cause__ or exc.__context__
+                  return not isinstance(cause, ValueError) or str(cause).endswith(": b''")
               if isinstance(exc, ssl.SSLError):
                   return isinstance(exc, ssl.SSLEOFError)
-              return (isinstance(exc, (TimeoutError, ConnectionError, socket.gaierror,
-                                       http.client.IncompleteRead))
+              return (isinstance(exc, (TimeoutError, ConnectionError, socket.gaierror))
                       or isinstance(exc, OSError) and exc.errno in (
                           errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.EHOSTDOWN))
 
