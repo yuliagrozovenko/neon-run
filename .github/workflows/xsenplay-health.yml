@@ -24,12 +24,14 @@ jobs:
           import os
           import re
           import sys
+          import threading
           import time
           import urllib.error
           import urllib.parse
           import urllib.request
           from html.parser import HTMLParser
 
+          BUDGET = threading.local()
           SITE = 'https://xsenplay.ru'
           TITLES = {
               'guardians': 'Стражи рубежа', 'dawn': 'Стражи Рассвета',
@@ -54,28 +56,38 @@ jobs:
 
 
           def fetch(url, kind):
+              remaining = getattr(BUDGET, 'end', float('inf')) - time.monotonic()
+              if remaining < 1:
+                  raise TimeoutError
               headers = {'Cache-Control': 'no-cache', 'Accept-Encoding': 'identity',
                          'User-Agent': 'XsenPlay-Health/1'}
               # The public guest identity check is a read-only JSON POST by contract.
               if kind == 'json':
                   headers.update({'Origin': SITE, 'Content-Type': 'application/json'})
               req = urllib.request.Request(url, data=b'{}' if kind == 'json' else None, headers=headers)
-              with urllib.request.build_opener(NoRedirect()).open(req, timeout=10) as response:
+              with urllib.request.build_opener(NoRedirect()).open(req, timeout=min(10, remaining)) as response:
                   require(response.status == 200, kind + ' status')
                   require(response.headers.get_content_type() in TYPES[kind], kind + ' MIME')
                   limit = 16 * 1024 * 1024 if kind == 'js' else 2 * 1024 * 1024
-                  data = response.read(limit + 1)
+                  data = bytearray()
+                  while len(data) <= limit:
+                      if time.monotonic() > getattr(BUDGET, 'end', float('inf')):
+                          raise TimeoutError
+                      block = response.read1(65536)
+                      if not block:
+                          break
+                      data.extend(block)
                   require(0 < len(data) <= limit and data.strip(), kind + ' size')
                   size = response.getheader('Content-Length')
                   require(size is None or int(size) == len(data), kind + ' incomplete')
                   require(kind == 'html' or not data.lstrip().startswith(b'<'), kind + ' unexpected HTML')
-                  return data
+                  return bytes(data)
 
 
           class Page(HTMLParser):
               def __init__(self):
                   super().__init__()
-                  self.scripts, self.styles, self.title = [], [], ''
+                  self.scripts, self.styles, self.modules, self.title = [], [], [], ''
                   self.in_title = False
 
               def handle_starttag(self, tag, attrs):
@@ -86,6 +98,8 @@ jobs:
                       self.scripts.append(a)
                   if tag == 'link' and 'stylesheet' in (a.get('rel') or '').split():
                       self.styles.append(a.get('href'))
+                  if tag == 'link' and 'modulepreload' in (a.get('rel') or '').split():
+                      self.modules.append(a.get('href'))
 
               def handle_endtag(self, tag):
                   if tag == 'title':
@@ -102,6 +116,51 @@ jobs:
               return urllib.parse.urljoin(base, path)
 
 
+          def mapping(body, name):
+              match = re.search(rb'^const ' + name + rb'=(\{[^\r\n]*\})\s*;?\s*$', body, re.M)
+              require(match, 'missing loader map')
+              data = json.loads(match[1])
+              require(isinstance(data, dict), 'loader map type')
+              return data
+
+
+          def game_assets(key, page, url):
+              menus = [s for s in page.scripts if s['src'].startswith('/xplay/account-menu-')
+                       or s['src'] == '/xplay/sync.js']
+              require(len(menus) == 1, 'account menu')
+              menu = menus[0]
+              src = menu['src']
+              body = fetch(asset(url, src, 'js'), 'js')
+              if src == '/xplay/sync.js':
+                  require(key != 'copper' and 'defer' in menu, 'legacy loader')
+                  # Supported by the rollback bridge for pre-versioned game trees.
+                  shared = mapping(body, b'client').get(key)
+                  if key in {'guardians', 'isles', 'kotogarden', 'neon', 'sunrift'}:
+                      require(shared, 'missing shared client')
+                  entries = [menu.get('data-entry')]
+                  if key == 'kotogarden' or 'data-account-entry' in menu:
+                      entries.append(menu.get('data-account-entry'))
+                  if shared:
+                      require(shared.startswith('/xplay/' + key + '/assets/'), 'shared client path')
+                      entries.append(shared)
+                  return src, entries
+              sri = base64.b64encode(hashlib.sha256(body).digest()).decode()
+              require(menu.get('integrity') == 'sha256-' + sri, 'menu integrity')
+              if key == 'copper':
+                  return src, [menu.get('data-world')]
+              entries = [menu.get('data-entry'), menu.get('data-account-entry')]
+              config = menu.get('data-config', '')
+              require(re.fullmatch(r'\./assets/sync-[a-f0-9]{16}\.js', config), 'config path')
+              data = fetch(asset(url, config, 'js'), 'js')
+              require(hashlib.sha256(data).hexdigest()[:16] == config[-19:-3], 'config checksum')
+              appearance = mapping(data, b'appearanceMap').get(key)
+              if appearance is not None:
+                  require(isinstance(appearance, dict) and appearance.get('original') == entries[1],
+                          'appearance entry')
+                  entries.append(appearance.get('target'))
+              return src, entries
+
+
           def check(key):
               if key == 'guest':
                   result = json.loads(fetch(SITE + '/xp-api/me', 'json'))
@@ -116,29 +175,26 @@ jobs:
               require(page.title.strip().startswith(PAGES[key]), 'page title')
               require(page.styles and page.scripts, 'missing assets')
               scripts = {s['src'] for s in page.scripts}
-              require(len(scripts) <= 8 and len(page.styles) <= 8, 'asset count')
+              scripts.update(page.modules)
+              require(len(scripts) <= 40 and len(page.styles) <= 12, 'asset count')
+              loaded = 0
               if key in TITLES:
-                  menus = [s for s in page.scripts if s['src'].startswith('/xplay/account-menu-')]
-                  require(len(menus) == 1, 'account menu')
-                  menu = menus[0]
-                  keys = ['data-world'] if key == 'copper' else ['data-config', 'data-entry', 'data-account-entry']
-                  for name in keys:
-                      require(menu.get(name), 'missing ' + name)
-                      scripts.add(menu[name])
+                  src, entries = game_assets(key, page, url)
+                  scripts.remove(src)
+                  scripts.update(entries)
+                  loaded = 1 if src == '/xplay/sync.js' or key == 'copper' else 2
               else:
                   for name in ('core', key):
                       require(any('/' + name + '-' in path for path in scripts), 'missing ' + name)
-              for path in sorted(scripts):
-                  body = fetch(asset(url, path, 'js'), 'js')
-                  if key in TITLES and path == menu['src']:
-                      sri = base64.b64encode(hashlib.sha256(body).digest()).decode()
-                      require(menu.get('integrity') == 'sha256-' + sri, 'menu integrity')
+              for path in scripts:
+                  fetch(asset(url, path, 'js'), 'js')
               for path in page.styles:
                   fetch(asset(url, path, 'css'), 'css')
-              return f'HTML, {len(scripts)} JS, {len(page.styles)} CSS'
+              return f'HTML, {len(scripts) + loaded} JS, {len(page.styles)} CSS'
 
 
           def probe(key):
+              BUDGET.end = time.monotonic() + 48
               for attempt in range(3):
                   try:
                       return True, check(key)
@@ -151,6 +207,8 @@ jobs:
                       reason = str(exc) if type(exc) is ValueError and re.fullmatch('[A-Za-z0-9 -]{1,50}', str(exc)) else 'invalid response'
                   except Exception as exc:
                       reason = type(exc).__name__
+                  if time.monotonic() >= BUDGET.end:
+                      break
                   if attempt < 2:
                       time.sleep(2 ** (attempt + 1))
               return False, reason
@@ -159,7 +217,16 @@ jobs:
           def main():
               keys = [*PAGES, 'guest']
               with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                  results = list(pool.map(probe, keys))
+                  jobs = [pool.submit(probe, k) for k in keys]
+                  done, pending = concurrent.futures.wait(jobs, timeout=220)
+                  results = [job.result() if job in done else (False, 'deadline') for job in jobs]
+                  for job in pending:
+                      job.cancel()
+                  report(results, keys)
+              return int(any(not ok for ok, _ in results))
+
+
+          def report(results, keys):
               passed = sum(ok for ok, _ in results)
               lines = [f'### XsenPlay HTTPS {passed}/{len(keys)}', '', '| Check | Result | Details |', '|---|---|---|']
               for key, (ok, detail) in zip(keys, results):
@@ -171,7 +238,7 @@ jobs:
               if os.environ.get('GITHUB_STEP_SUMMARY'):
                   with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
                       out.write(report)
-              return int(passed != len(keys))
+
 
 
           if __name__ == '__main__':

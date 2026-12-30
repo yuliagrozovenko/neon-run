@@ -607,6 +607,7 @@ jobs:
               if checks['total_count']!=len(checks['check_runs']):
                   raise SystemExit('Check list truncated')
               result = []
+              monitors = None
               for item in checks['check_runs']:
                   url = str(item.get('details_url') or '')+'/'
                   if url.startswith(active):
@@ -614,6 +615,17 @@ jobs:
                   if (url.startswith(gates) and item['name']=='XsenPlay queue' and
                       (item.get('app') or {}).get('slug')=='github-actions'):
                       continue
+                  # Public availability is diagnostic. Never waive a build, test or unrelated check.
+                  if (item.get('app') or {}).get('slug') == 'github-actions':
+                      if url.startswith(retry) and item['name'] == 'XsenPlay HTTPS / Check public sites':
+                          continue
+                      if item['name'] == 'Check public sites':
+                          if monitors is None:
+                              runs = api('actions/workflows/xsenplay-health.yml/runs?event=workflow_dispatch&head_sha='+sha+'&per_page=100')
+                              monitors = tuple(roots+str(run['id'])+'/' for run in runs['workflow_runs']
+                                               if run['head_sha']==sha and run['head_branch']=='main' and run['event']=='workflow_dispatch')
+                          if url.startswith(monitors) or url.startswith(retry):
+                              continue
                   if (url.startswith(retry) and item['status']=='completed' and
                       item['name'] in ('XsenPlay version','Mark XsenPlay release','XsenPlay delivery',
                                             'XsenPlay version (backup)','XsenPlay version (last)',
@@ -720,6 +732,7 @@ jobs:
               if checks['total_count']!=len(checks['check_runs']):
                   raise SystemExit('Check list truncated')
               result = []
+              monitors = None
               for item in checks['check_runs']:
                   url = str(item.get('details_url') or '')+'/'
                   if url.startswith(active):
@@ -727,6 +740,17 @@ jobs:
                   if (url.startswith(gates) and item['name']=='XsenPlay queue' and
                       (item.get('app') or {}).get('slug')=='github-actions'):
                       continue
+                  # Public availability is diagnostic. Never waive a build, test or unrelated check.
+                  if (item.get('app') or {}).get('slug') == 'github-actions':
+                      if url.startswith(retry) and item['name'] == 'XsenPlay HTTPS / Check public sites':
+                          continue
+                      if item['name'] == 'Check public sites':
+                          if monitors is None:
+                              runs = api('actions/workflows/xsenplay-health.yml/runs?event=workflow_dispatch&head_sha='+sha+'&per_page=100')
+                              monitors = tuple(roots+str(run['id'])+'/' for run in runs['workflow_runs']
+                                               if run['head_sha']==sha and run['head_branch']=='main' and run['event']=='workflow_dispatch')
+                          if url.startswith(monitors) or url.startswith(retry):
+                              continue
                   if (url.startswith(retry) and item['status']=='completed' and
                       item['name'] in ('XsenPlay version','Mark XsenPlay release','XsenPlay delivery',
                                             'XsenPlay version (backup)','XsenPlay version (last)',
