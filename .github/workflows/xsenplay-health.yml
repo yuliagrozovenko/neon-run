@@ -12,13 +12,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
-    steps:
+    env:
+      XSEN_HEALTH_ATTEMPT: '1'
+    outputs:
+      retry: ${{ steps.probe.outputs.retry }}
+    steps: &checks
       - name: Check portal, guest API and ten games
+        id: probe
         shell: python
         run: |
           """Read-only HTTPS smoke test for XsenPlay. No player credentials, redirects or external targets."""
           import base64
+          import errno
+          import http.client
           import queue
+          import socket
+          import ssl
           import hashlib
           import json
           import os
@@ -45,6 +54,56 @@ jobs:
                    'css': {'text/css'}, 'json': {'application/json'}}
 
 
+          class HeaderLines:
+              """http.client accepts EOF in place of the blank line ending the headers."""
+
+              def __init__(self, stream):
+                  self.stream = stream
+
+              def readline(self, *args):
+                  line = self.stream.readline(*args)
+                  if not line:
+                      raise http.client.IncompleteRead(b'')
+                  return line
+
+              def close(self):
+                  self.stream.close()
+
+
+          class CheckedResponse(http.client.HTTPResponse):
+              def begin(self):
+                  if self.headers is not None:
+                      return
+                  stream = self.fp
+                  self.fp = HeaderLines(stream)
+                  try:
+                      super().begin()
+                  except (OSError, http.client.IncompleteRead):
+                      # A known error status takes precedence over a later transport failure.
+                      if isinstance(self.status, int) and self.status != 200:
+                          raise urllib.error.HTTPError('', self.status, 'HTTP status', {}, None) from None
+                      raise
+                  finally:
+                      # Normal EOF after complete headers must retain its usual meaning.
+                      if self.fp is not None:
+                          self.fp = stream
+
+
+          class CheckedConnection(http.client.HTTPSConnection):
+              response_class = CheckedResponse
+
+              def connect(self):
+                  super().connect()
+                  # Expose a broken TLS stream as SSLEOFError, not a normal end of the body.
+                  self.sock.suppress_ragged_eofs = False
+
+
+          class CheckedHTTPS(urllib.request.HTTPSHandler):
+              def do_open(self, http_class, req, **kwargs):
+                  # Keep urllib's TLS context, proxy handling and certificate verification.
+                  return super().do_open(CheckedConnection, req, **kwargs)
+
+
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, *args):
                   return None
@@ -65,7 +124,7 @@ jobs:
               if kind == 'json':
                   headers.update({'Origin': SITE, 'Content-Type': 'application/json'})
               req = urllib.request.Request(url, data=b'{}' if kind == 'json' else None, headers=headers)
-              with urllib.request.build_opener(NoRedirect()).open(req, timeout=min(10, remaining)) as response:
+              with urllib.request.build_opener(NoRedirect(), CheckedHTTPS()).open(req, timeout=min(10, remaining)) as response:
                   require(response.status == 200, kind + ' status')
                   require(response.headers.get_content_type() in TYPES[kind], kind + ' MIME')
                   limit = 16 * 1024 * 1024 if kind == 'js' else 2 * 1024 * 1024
@@ -77,8 +136,10 @@ jobs:
                       if not block:
                           break
                       data.extend(block)
-                  require(0 < len(data) <= limit and data.strip(), kind + ' size')
                   size = response.getheader('Content-Length')
+                  if size is not None and len(data) < int(size) <= limit:
+                      raise http.client.IncompleteRead(b'', int(size) - len(data))
+                  require(0 < len(data) <= limit and data.strip(), kind + ' size')
                   require(size is None or int(size) == len(data), kind + ' incomplete')
                   require(kind == 'html' or not data.lstrip().startswith(b'<'), kind + ' unexpected HTML')
                   return bytes(data)
@@ -201,25 +262,47 @@ jobs:
               return f'HTML, {len(scripts) + loaded} JS, {len(page.styles)} CSS'
 
 
+          def transient(exc):
+              # HTTPError is also a URLError. Never retry redirects, auth or missing assets.
+              if isinstance(exc, urllib.error.HTTPError):
+                  return exc.code in (408, 429, 502, 503, 504)
+              if isinstance(exc, urllib.error.URLError):
+                  exc = exc.reason
+              if isinstance(exc, http.client.BadStatusLine):
+                  # EOF even before the complete status code. A full malformed line is final.
+                  line = exc.line
+                  return (isinstance(exc, http.client.RemoteDisconnected)
+                          or 'HTTP/1.1 '.startswith(line) or 'HTTP/1.0 '.startswith(line)
+                          or re.fullmatch(r'HTTP/1\.[01] [0-9]{1,2}', line) is not None)
+              if isinstance(exc, http.client.IncompleteRead):
+                  # http.client also wraps invalid hexadecimal chunk sizes in IncompleteRead.
+                  # Only a missing chunk-size line (EOF) is transient in that case.
+                  cause = exc.__cause__ or exc.__context__
+                  return not isinstance(cause, ValueError) or str(cause).endswith(": b''")
+              if isinstance(exc, ssl.SSLError):
+                  return isinstance(exc, ssl.SSLEOFError)
+              return (isinstance(exc, (TimeoutError, ConnectionError, socket.gaierror))
+                      or isinstance(exc, OSError) and exc.errno in (
+                          errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.EHOSTDOWN))
+
+
           def probe(key):
               BUDGET.end = time.monotonic() + 48
               for attempt in range(3):
                   try:
-                      return True, check(key)
-                  except urllib.error.HTTPError as exc:
-                      reason = f'HTTP {exc.code}'
-                      if exc.code < 500 and exc.code not in (408, 429):
-                          break
-                  except ValueError as exc:
-                      # Do not print content received from the remote service.
-                      reason = str(exc) if type(exc) is ValueError and re.fullmatch('[A-Za-z0-9 -]{1,50}', str(exc)) else 'invalid response'
+                      return True, check(key), False
                   except Exception as exc:
-                      reason = type(exc).__name__
-                  if time.monotonic() >= BUDGET.end:
-                      break
-                  if attempt < 2:
-                      time.sleep(2 ** (attempt + 1))
-              return False, reason
+                      retry = transient(exc)
+                      # Never print the URL, body or raw exception from the remote service.
+                      if isinstance(exc, urllib.error.HTTPError):
+                          reason = f'HTTP {exc.code}'
+                      elif type(exc) is ValueError and re.fullmatch('[A-Za-z0-9 -]{1,50}', str(exc)):
+                          reason = str(exc)
+                      else:
+                          reason = type(exc).__name__
+                      if not retry or attempt == 2 or time.monotonic() >= BUDGET.end:
+                          return False, reason, retry
+                  time.sleep(2 ** (attempt + 1))
 
 
           def main(timeout=220):
@@ -247,17 +330,30 @@ jobs:
                   except queue.Empty:
                       break
                   finished[key] = result
-              results = [finished.get(key, (False, 'deadline')) for key in keys]
+              results = [finished.get(key, (False, 'deadline', True)) for key in keys]
+              failures = [retry for ok, _, retry in results if not ok]
+              attempt = os.environ.get('XSEN_HEALTH_ATTEMPT')
+              output = os.environ.get('GITHUB_OUTPUT')
+              # Only the first two Actions jobs may hand off a wholly transient failure.
+              # The standalone CLI, a mixed result and the last runner always fail closed.
+              if failures and all(failures) and attempt in ('1', '2') and output:
+                  report(results, keys, retry=True)
+                  with open(output, 'a', encoding='utf-8') as out:
+                      print('retry=true', file=out)
+                  print('::warning::Temporary network failure. Rechecking all sites on a fresh runner.')
+                  return 0
               report(results, keys)
-              return int(any(not ok for ok, _ in results))
+              return int(bool(failures))
 
 
-          def report(results, keys):
-              passed = sum(ok for ok, _ in results)
+          def report(results, keys, retry=False):
+              passed = sum(ok for ok, _, _ in results)
               lines = [f'### XsenPlay HTTPS {passed}/{len(keys)}', '', '| Check | Result | Details |', '|---|---|---|']
-              for key, (ok, detail) in zip(keys, results):
+              for key, (ok, detail, _) in zip(keys, results):
                   lines.append(f'| {key} | {"OK" if ok else "FAIL"} | {detail} |')
-              if passed != len(keys):
+              if retry:
+                  lines += ['', 'Temporary network failure. The next job will check all sites again.']
+              elif passed != len(keys):
                   lines += ['', 'Check the affected site. This check never publishes or rolls back a release.']
               report = '\n'.join(lines) + '\n'
               print(report)
@@ -269,3 +365,27 @@ jobs:
 
           if __name__ == '__main__':
               sys.exit(main())
+
+  public-sites-backup:
+    name: Check public sites (retry 1)
+    needs: public-sites
+    if: needs.public-sites.outputs.retry == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      XSEN_HEALTH_ATTEMPT: '2'
+    outputs:
+      retry: ${{ steps.probe.outputs.retry }}
+    steps: *checks
+
+  public-sites-last:
+    name: Check public sites (retry 2)
+    needs: public-sites-backup
+    if: needs.public-sites-backup.outputs.retry == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      XSEN_HEALTH_ATTEMPT: '3'
+    steps: *checks

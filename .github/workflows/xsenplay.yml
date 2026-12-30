@@ -608,6 +608,8 @@ jobs:
                   raise SystemExit('Check list truncated')
               result = []
               monitors = None
+              public = ('Check public sites', 'Check public sites (retry 1)', 'Check public sites (retry 2)')
+              embedded = tuple('XsenPlay HTTPS / ' + name for name in public)
               for item in checks['check_runs']:
                   url = str(item.get('details_url') or '')+'/'
                   if url.startswith(active):
@@ -617,9 +619,9 @@ jobs:
                       continue
                   # Public availability is diagnostic. Never waive a build, test or unrelated check.
                   if (item.get('app') or {}).get('slug') == 'github-actions':
-                      if url.startswith(retry) and item['name'] == 'XsenPlay HTTPS / Check public sites':
+                      if url.startswith(retry) and item['name'] in embedded:
                           continue
-                      if item['name'] == 'Check public sites':
+                      if item['name'] in public:
                           if monitors is None:
                               runs = api('actions/workflows/xsenplay-health.yml/runs?event=workflow_dispatch&head_sha='+sha+'&per_page=100')
                               monitors = tuple(roots+str(run['id'])+'/' for run in runs['workflow_runs']
@@ -733,6 +735,8 @@ jobs:
                   raise SystemExit('Check list truncated')
               result = []
               monitors = None
+              public = ('Check public sites', 'Check public sites (retry 1)', 'Check public sites (retry 2)')
+              embedded = tuple('XsenPlay HTTPS / ' + name for name in public)
               for item in checks['check_runs']:
                   url = str(item.get('details_url') or '')+'/'
                   if url.startswith(active):
@@ -742,9 +746,9 @@ jobs:
                       continue
                   # Public availability is diagnostic. Never waive a build, test or unrelated check.
                   if (item.get('app') or {}).get('slug') == 'github-actions':
-                      if url.startswith(retry) and item['name'] == 'XsenPlay HTTPS / Check public sites':
+                      if url.startswith(retry) and item['name'] in embedded:
                           continue
-                      if item['name'] == 'Check public sites':
+                      if item['name'] in public:
                           if monitors is None:
                               runs = api('actions/workflows/xsenplay-health.yml/runs?event=workflow_dispatch&head_sha='+sha+'&per_page=100')
                               monitors = tuple(roots+str(run['id'])+'/' for run in runs['workflow_runs']
