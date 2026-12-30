@@ -75,7 +75,7 @@ jobs:
           # Критерии перезагрузки, отсутствия сети и восстановления не меняются.
           mkdir -p dist/android-screens
           "$ANDROID_HOME/emulator/emulator" -avd "$NEON_AVD" -port 5570 \
-            -no-window -no-snapshot -no-boot-anim -no-audio -camera-back none -camera-front none \
+            -cores 4 -memory 3072 -no-window -no-snapshot -no-boot-anim -no-audio -camera-back none -camera-front none \
             -gpu swiftshader -feature -Vulkan > dist/android-screens/emulator.log 2>&1 &
           emulator_pid=$!
           cleanup() {
