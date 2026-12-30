@@ -18,7 +18,7 @@ jobs:
         run: |
           """Read-only HTTPS smoke test for XsenPlay. No player credentials, redirects or external targets."""
           import base64
-          import concurrent.futures
+          import queue
           import hashlib
           import json
           import os
@@ -116,8 +116,9 @@ jobs:
               return urllib.parse.urljoin(base, path)
 
 
-          def mapping(body, name):
-              match = re.search(rb'^const ' + name + rb'=(\{[^\r\n]*\})\s*;?\s*$', body, re.M)
+          def mapping(body, name, strict=False):
+              ending = rb'\r?$' if strict else rb'\s*;?\s*$'
+              match = re.search(rb'^const ' + name + rb'=(\{[^\r\n]*\})' + ending, body, re.M)
               require(match, 'missing loader map')
               data = json.loads(match[1])
               require(isinstance(data, dict), 'loader map type')
@@ -158,7 +159,7 @@ jobs:
               require(re.fullmatch(r'\./assets/sync-[a-f0-9]{16}\.js', config), 'config path')
               data = fetch(asset(url, config, 'js'), 'js')
               require(hashlib.sha256(data).hexdigest()[:16] == config[-19:-3], 'config checksum')
-              appearance = mapping(data, b'appearanceMap').get(key)
+              appearance = mapping(data, b'appearanceMap', strict=True).get(key)
               if appearance is not None:
                   require(isinstance(appearance, dict) and appearance.get('original') == entries[1],
                           'appearance entry')
@@ -190,7 +191,7 @@ jobs:
                   loaded = 1 if src == '/xplay/sync.js' or key == 'copper' else 2
               else:
                   for name in ('core', key):
-                      require(any(re.fullmatch(r'/assets/[\w-]+/' + name + r'-[\w-]+\.js', s['src'])
+                      require(any(re.fullmatch(r'/assets/[\w-]+/' + name + r'(?:-[\w-]+)?\.js', s['src'])
                                   and (s.get('type') or '').lower() in ('', 'module', 'text/javascript', 'application/javascript')
                                   and 'nomodule' not in s for s in page.scripts), 'missing ' + name)
               for path in scripts:
@@ -221,15 +222,33 @@ jobs:
               return False, reason
 
 
-          def main():
+          def main(timeout=220):
               keys = [*PAGES, 'guest']
-              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                  jobs = [pool.submit(probe, k) for k in keys]
-                  done, pending = concurrent.futures.wait(jobs, timeout=220)
-                  results = [job.result() if job in done else (False, 'deadline') for job in jobs]
-                  for job in pending:
-                      job.cancel()
-                  report(results, keys)
+              todo, done = queue.SimpleQueue(), queue.SimpleQueue()
+              for key in keys:
+                  todo.put(key)
+              end = time.monotonic() + timeout
+
+              def worker():
+                  while time.monotonic() < end:
+                      try:
+                          key = todo.get_nowait()
+                      except queue.Empty:
+                          return
+                      done.put((key, probe(key)))
+
+              # A blocked resolver must not delay the final report or keep the CLI alive.
+              for _ in range(4):
+                  threading.Thread(target=worker, daemon=True).start()
+              finished = {}
+              while len(finished) < len(keys):
+                  try:
+                      key, result = done.get(timeout=max(0, end - time.monotonic()))
+                  except queue.Empty:
+                      break
+                  finished[key] = result
+              results = [finished.get(key, (False, 'deadline')) for key in keys]
+              report(results, keys)
               return int(any(not ok for ok, _ in results))
 
 
