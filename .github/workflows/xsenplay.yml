@@ -24,8 +24,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: xsenplay-candidate-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'release') && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'release' && github.ref_type != 'tag' }}
+  # Keep an entire release together, including tag creation and installation.
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'release') && 'xsenplay-release-v2' || format('xsenplay-candidate-{0}-{1}', github.event_name, github.ref) }}
+  queue: max
 
 jobs:
   queue:
@@ -176,6 +177,13 @@ jobs:
                       time.sleep(5)
                       first = read(path)
               if first['status']=='completed':
+                  return
+              # A pending dispatch behind this run cannot acquire the release group.
+              # Only skip a waiting main run of the same revision with no jobs yet.
+              if (first['status']=='pending' and first['event']=='workflow_dispatch' and
+                      first['head_branch']=='main' and first['head_sha']==os.environ['GITHUB_SHA'] and
+                      first['repository']['full_name']==repo and first['path']=='.github/workflows/xsenplay.yml' and
+                      read(path+'/jobs?filter=all&per_page=1')['total_count']==0):
                   return
               if dormant(first,number) and empty(first,path):
                   time.sleep(2)
