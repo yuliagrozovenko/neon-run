@@ -1,0 +1,178 @@
+# Generated from xsenplay-infrastructure/tools/xsen_health.py. No checkout or secrets.
+name: XsenPlay HTTPS
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  public-sites:
+    name: Check public sites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check portal, guest API and ten games
+        shell: python
+        run: |
+          """Read-only HTTPS smoke test for XsenPlay. No player credentials, redirects or external targets."""
+          import base64
+          import concurrent.futures
+          import hashlib
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from html.parser import HTMLParser
+
+          SITE = 'https://xsenplay.ru'
+          TITLES = {
+              'guardians': 'Стражи рубежа', 'dawn': 'Стражи Рассвета',
+              'inkfold': 'Атлас оттисков', 'tidepost': 'Приливная почта',
+              'isles': 'Острова гильдий', 'kotogarden': 'Котосад',
+              'neon': 'Неоновый заезд', 'sunrift': 'Солнечный разлом',
+              'copper': 'Долина медных вод', 'eclipse': 'Клинки затмения',
+          }
+          PAGES = {'home': 'XsenPlay', 'account': 'Личный кабинет', **TITLES}
+          TYPES = {'html': {'text/html'}, 'js': {'application/javascript', 'text/javascript'},
+                   'css': {'text/css'}, 'json': {'application/json'}}
+
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+
+
+          def require(ok, message):
+              if not ok:
+                  raise ValueError(message)
+
+
+          def fetch(url, kind):
+              headers = {'Cache-Control': 'no-cache', 'Accept-Encoding': 'identity',
+                         'User-Agent': 'XsenPlay-Health/1'}
+              # The public guest identity check is a read-only JSON POST by contract.
+              if kind == 'json':
+                  headers.update({'Origin': SITE, 'Content-Type': 'application/json'})
+              req = urllib.request.Request(url, data=b'{}' if kind == 'json' else None, headers=headers)
+              with urllib.request.build_opener(NoRedirect()).open(req, timeout=10) as response:
+                  require(response.status == 200, kind + ' status')
+                  require(response.headers.get_content_type() in TYPES[kind], kind + ' MIME')
+                  limit = 16 * 1024 * 1024 if kind == 'js' else 2 * 1024 * 1024
+                  data = response.read(limit + 1)
+                  require(0 < len(data) <= limit and data.strip(), kind + ' size')
+                  size = response.getheader('Content-Length')
+                  require(size is None or int(size) == len(data), kind + ' incomplete')
+                  require(kind == 'html' or not data.lstrip().startswith(b'<'), kind + ' unexpected HTML')
+                  return data
+
+
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.scripts, self.styles, self.title = [], [], ''
+                  self.in_title = False
+
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == 'title':
+                      self.in_title = True
+                  if tag == 'script' and a.get('src'):
+                      self.scripts.append(a)
+                  if tag == 'link' and 'stylesheet' in (a.get('rel') or '').split():
+                      self.styles.append(a.get('href'))
+
+              def handle_endtag(self, tag):
+                  if tag == 'title':
+                      self.in_title = False
+
+              def handle_data(self, data):
+                  if self.in_title:
+                      self.title += data
+
+
+          def asset(base, path, kind):
+              require(isinstance(path, str) and re.fullmatch(r'(?:\./|/)?(?:[\w-]+/)*[\w.-]+\.' + kind, path, re.ASCII),
+                      'invalid or missing ' + kind + ' path')
+              return urllib.parse.urljoin(base, path)
+
+
+          def check(key):
+              if key == 'guest':
+                  result = json.loads(fetch(SITE + '/xp-api/me', 'json'))
+                  require(isinstance(result, dict) and result.get('account', False) is None, 'guest identity')
+                  return 'guest API'
+              url = SITE + ('/account/' if key == 'account' else '/')
+              if key in TITLES:
+                  url = 'https://' + key + '.xsenplay.ru/'
+              page = Page()
+              page.feed(fetch(url, 'html').decode('utf-8'))
+              page.close()
+              require(page.title.strip().startswith(PAGES[key]), 'page title')
+              require(page.styles and page.scripts, 'missing assets')
+              scripts = {s['src'] for s in page.scripts}
+              require(len(scripts) <= 8 and len(page.styles) <= 8, 'asset count')
+              if key in TITLES:
+                  menus = [s for s in page.scripts if s['src'].startswith('/xplay/account-menu-')]
+                  require(len(menus) == 1, 'account menu')
+                  menu = menus[0]
+                  keys = ['data-world'] if key == 'copper' else ['data-config', 'data-entry', 'data-account-entry']
+                  for name in keys:
+                      require(menu.get(name), 'missing ' + name)
+                      scripts.add(menu[name])
+              else:
+                  for name in ('core', key):
+                      require(any('/' + name + '-' in path for path in scripts), 'missing ' + name)
+              for path in sorted(scripts):
+                  body = fetch(asset(url, path, 'js'), 'js')
+                  if key in TITLES and path == menu['src']:
+                      sri = base64.b64encode(hashlib.sha256(body).digest()).decode()
+                      require(menu.get('integrity') == 'sha256-' + sri, 'menu integrity')
+              for path in page.styles:
+                  fetch(asset(url, path, 'css'), 'css')
+              return f'HTML, {len(scripts)} JS, {len(page.styles)} CSS'
+
+
+          def probe(key):
+              for attempt in range(3):
+                  try:
+                      return True, check(key)
+                  except urllib.error.HTTPError as exc:
+                      reason = f'HTTP {exc.code}'
+                      if exc.code < 500 and exc.code not in (408, 429):
+                          break
+                  except ValueError as exc:
+                      # Do not print content received from the remote service.
+                      reason = str(exc) if type(exc) is ValueError and re.fullmatch('[A-Za-z0-9 -]{1,50}', str(exc)) else 'invalid response'
+                  except Exception as exc:
+                      reason = type(exc).__name__
+                  if attempt < 2:
+                      time.sleep(2 ** (attempt + 1))
+              return False, reason
+
+
+          def main():
+              keys = [*PAGES, 'guest']
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  results = list(pool.map(probe, keys))
+              passed = sum(ok for ok, _ in results)
+              lines = [f'### XsenPlay HTTPS {passed}/{len(keys)}', '', '| Check | Result | Details |', '|---|---|---|']
+              for key, (ok, detail) in zip(keys, results):
+                  lines.append(f'| {key} | {"OK" if ok else "FAIL"} | {detail} |')
+              if passed != len(keys):
+                  lines += ['', 'Check the affected site. This check never publishes or rolls back a release.']
+              report = '\n'.join(lines) + '\n'
+              print(report)
+              if os.environ.get('GITHUB_STEP_SUMMARY'):
+                  with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
+                      out.write(report)
+              return int(passed != len(keys))
+
+
+          if __name__ == '__main__':
+              sys.exit(main())

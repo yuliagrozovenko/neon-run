@@ -665,6 +665,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       retry: ${{ steps.handoff.outputs.retry }}
+      confirmed: ${{ steps.handoff.outputs.confirmed }}
     steps: &delivery_steps
       - *check_queue
       - name: Hand off the verified web channels without a checkout
@@ -886,6 +887,8 @@ jobs:
               answer=send("accept",json.dumps(receipt).encode())
               require(answer["phase"]=="accepted","No receipt")
               print("External verification passed. Release confirmed.")
+              with open(env["GITHUB_OUTPUT"], "a") as out:
+                  print("confirmed=true", file=out)
               with open(env["GITHUB_STEP_SUMMARY"],"a") as f:
                   print("### XsenPlay · "+game+" "+status["version"]+"\nПодтверждено по HTTPS. Предыдущий клиент сохранён для отката.",file=f)
           else:
@@ -915,6 +918,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       retry: ${{ steps.handoff.outputs.retry }}
+      confirmed: ${{ steps.handoff.outputs.confirmed }}
     steps: *delivery_steps
 
   delivery_last:
@@ -935,4 +939,16 @@ jobs:
     timeout-minutes: 30
     outputs:
       retry: ${{ steps.handoff.outputs.retry }}
+      confirmed: ${{ steps.handoff.outputs.confirmed }}
     steps: *delivery_steps
+
+  public_health:
+    name: XsenPlay HTTPS
+    needs: [delivery, delivery_backup, delivery_last]
+    if: >-
+      !cancelled() && (
+      needs.delivery.outputs.confirmed == 'true' ||
+      needs.delivery_backup.outputs.confirmed == 'true' ||
+      needs.delivery_last.outputs.confirmed == 'true')
+    permissions: {}
+    uses: ./.github/workflows/xsenplay-health.yml
