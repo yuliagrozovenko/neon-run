@@ -78,6 +78,11 @@ jobs:
                   self.fp = HeaderLines(stream)
                   try:
                       super().begin()
+                  except (OSError, http.client.IncompleteRead):
+                      # A known error status takes precedence over a later transport failure.
+                      if isinstance(self.status, int) and self.status != 200:
+                          raise urllib.error.HTTPError('', self.status, 'HTTP status', {}, None) from None
+                      raise
                   finally:
                       # Normal EOF after complete headers must retain its usual meaning.
                       if self.fp is not None:
@@ -86,6 +91,11 @@ jobs:
 
           class CheckedConnection(http.client.HTTPSConnection):
               response_class = CheckedResponse
+
+              def connect(self):
+                  super().connect()
+                  # Expose a broken TLS stream as SSLEOFError, not a normal end of the body.
+                  self.sock.suppress_ragged_eofs = False
 
 
           class CheckedHTTPS(urllib.request.HTTPSHandler):
