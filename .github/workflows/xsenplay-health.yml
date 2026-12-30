@@ -54,6 +54,46 @@ jobs:
                    'css': {'text/css'}, 'json': {'application/json'}}
 
 
+          class HeaderLines:
+              """http.client accepts EOF in place of the blank line ending the headers."""
+
+              def __init__(self, stream):
+                  self.stream = stream
+
+              def readline(self, *args):
+                  line = self.stream.readline(*args)
+                  if not line:
+                      raise http.client.IncompleteRead(b'')
+                  return line
+
+              def close(self):
+                  self.stream.close()
+
+
+          class CheckedResponse(http.client.HTTPResponse):
+              def begin(self):
+                  if self.headers is not None:
+                      return
+                  stream = self.fp
+                  self.fp = HeaderLines(stream)
+                  try:
+                      super().begin()
+                  finally:
+                      # Normal EOF after complete headers must retain its usual meaning.
+                      if self.fp is not None:
+                          self.fp = stream
+
+
+          class CheckedConnection(http.client.HTTPSConnection):
+              response_class = CheckedResponse
+
+
+          class CheckedHTTPS(urllib.request.HTTPSHandler):
+              def do_open(self, http_class, req, **kwargs):
+                  # Keep urllib's TLS context, proxy handling and certificate verification.
+                  return super().do_open(CheckedConnection, req, **kwargs)
+
+
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, *args):
                   return None
@@ -74,7 +114,7 @@ jobs:
               if kind == 'json':
                   headers.update({'Origin': SITE, 'Content-Type': 'application/json'})
               req = urllib.request.Request(url, data=b'{}' if kind == 'json' else None, headers=headers)
-              with urllib.request.build_opener(NoRedirect()).open(req, timeout=min(10, remaining)) as response:
+              with urllib.request.build_opener(NoRedirect(), CheckedHTTPS()).open(req, timeout=min(10, remaining)) as response:
                   require(response.status == 200, kind + ' status')
                   require(response.headers.get_content_type() in TYPES[kind], kind + ' MIME')
                   limit = 16 * 1024 * 1024 if kind == 'js' else 2 * 1024 * 1024
@@ -87,9 +127,6 @@ jobs:
                           break
                       data.extend(block)
                   size = response.getheader('Content-Length')
-                  if not data and size is None and not response.chunked:
-                      # A close during headers can look like an unframed empty response.
-                      raise http.client.IncompleteRead(b'')
                   if size is not None and len(data) < int(size) <= limit:
                       raise http.client.IncompleteRead(b'', int(size) - len(data))
                   require(0 < len(data) <= limit and data.strip(), kind + ' size')
