@@ -23,6 +23,14 @@ export default defineConfig(({ mode }) => ({
         }
       },
       transformIndexHtml(html) {
+        if (mode === 'production') {
+          const preview = `
+    <meta property="og:title" content="Неоновый заезд" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="ru_RU" />
+    <meta property="og:description" content="Поймайте световой коридор и обгоните призрака своего лучшего заезда на неоновой трассе." />`
+          html = html.replace('</head>', preview + '\n  </head>')
+        }
         if (mode === 'site') {
           // Без подтверждённого домена не указываем чужой абсолютный адрес.
           const origin = process.env.GAME_WEB_ORIGIN || ''
