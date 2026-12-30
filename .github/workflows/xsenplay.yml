@@ -24,8 +24,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: xsenplay-candidate-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'release') && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'release' && github.ref_type != 'tag' }}
+  # Keep an entire release together, including tag creation and installation.
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'release') && 'xsenplay-release-v2' || format('xsenplay-candidate-{0}-{1}', github.event_name, github.ref) }}
+  queue: max
 
 jobs:
   queue:
@@ -177,6 +178,17 @@ jobs:
                       first = read(path)
               if first['status']=='completed':
                   return
+              # Concurrency is workflow-wide. Neither a waiting release on a tag
+              # nor a dispatch of another revision can start before the owner exits.
+              # Older workflows without this lock remain subject to the full gate.
+              if (first['status']=='pending' and first['event'] in ('workflow_dispatch','release') and
+                      first['repository']['full_name']==repo and first['path']=='.github/workflows/xsenplay.yml'):
+                  import base64
+                  source = read('contents/.github/workflows/xsenplay.yml?ref='+first['head_sha'])
+                  group = "  group: $" + "{{ (github.event_name == 'workflow_dispatch' || github.event_name == 'release') && 'xsenplay-release-v2' || format('xsenplay-candidate-{0}-{1}', github.event_name, github.ref) }}"
+                  if (group in base64.b64decode(source['content']).decode().splitlines() and
+                          read(path+'/attempts/'+str(first['run_attempt'])+'/jobs?per_page=1')['total_count']==0):
+                      return
               if dormant(first,number) and empty(first,path):
                   time.sleep(2)
                   again = read(path)
